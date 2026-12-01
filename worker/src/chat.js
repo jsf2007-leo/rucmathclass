@@ -37,7 +37,10 @@ export async function handleChat(request, env, origin, userId) {
   try {
     for (const [index, m] of raw.entries()) {
       const role = m && (m.role === 'model' || m.role === 'assistant') ? 'model' : 'user'
-      let text = `${(m && m.content) || ''}`
+      if (typeof m?.content !== 'string' && !(m?.content === undefined && m?.image && role === 'user')) {
+        throw new Error('发送的内容无法读取，请检查文字和图片后重试。')
+      }
+      let text = m.content ?? ''
       if (index === lastUserIndex && text.length > MAX_CHARS) return json({ error: `每条消息最多 ${MAX_CHARS} 字，请分段发送。` }, 400, origin)
       text = text.slice(0, MAX_CHARS)
       const parts = text.trim() ? [{ text }] : []

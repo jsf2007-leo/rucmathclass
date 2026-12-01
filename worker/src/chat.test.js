@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let handleChat
 const image = { mimeType: 'image/jpeg', data: 'aGVsbG8=' }
-const answer = (text) => Response.json({ candidates: [{ content: { parts: [{ text }] } }] })
+const answer = (text) => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] })
 const request = (body = { messages: [{ role: 'user', content: 'question' }] }) => handleChat(
   new Request('https://rucmathclass.com/api/chat', { method: 'POST', body: JSON.stringify(body) }),
   { GEMINI_API_KEY: 'test-key' }, 'https://rucmathclass.com',
@@ -127,4 +127,22 @@ describe('chat handler contract after access verification', () => {
     await request({ messages: [{ role: 'model', content: 'previous' }, { role: 'user', content: '继续' }] })
     expect(payload.contents[1].parts[0].text).toContain('中法学院 2025 级数学班网站')
   })
+})
+
+it.each([null, 0, false, [], { text: '问题' }])('rejects non-string message content before calling a model (%j)', async content => {
+  vi.stubGlobal('fetch', vi.fn())
+  expect((await request({ messages: [{ role: 'user', content, image }] })).status).toBe(400)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('still accepts an image-only message with an omitted caption', async () => {
+  upstream(async () => answer('ok'))
+  expect((await request({ messages: [{ role: 'user', image }] })).status).toBe(200)
+})
+
+it.each(['MAX_TOKENS', 'SAFETY', undefined])('falls back from an unfinished JSON candidate (%s) and omits thought parts', async finishReason => {
+  const response = (reason, text) => Response.json({ candidates: [{ finishReason: reason,
+    content: { parts: [{ thought: true, text: '思路' }, { text }] } }] })
+  upstream(async url => /9[789]-flash/.test(url) ? response(finishReason, '半句') : response('STOP', '完整回答'), 6)
+  expect(await (await request()).json()).toMatchObject({ text: '完整回答' })
 })
