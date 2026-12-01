@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile, readdir, lstat, readlink, realpath, rm, ren
 import { join, relative, sep } from 'node:path'
 import process from 'node:process'
 import { loadEnv } from 'vite'
+import { hasSupabaseConfig } from '../../src/lib/supabaseConfig.js'
 
 const PLAN_VERSION = 1
 const CHECKS = ['lint', 'test', 'build', 'worker:check', 'browser:check']
@@ -51,7 +52,7 @@ async function installedDigest(root) {
   return digest(JSON.stringify(hashes))
 }
 
-export async function releaseIdentity(root, run) {
+export async function releaseIdentity(root, run, { publish = false } = {}) {
   if (process.env.CLOUDFLARE_ENV) throw new Error('本地检查只使用默认 Worker 配置，请先取消 CLOUDFLARE_ENV。')
   const names = (await run('git', ['ls-files', '-z'], { capture: true })).split('\0').filter(Boolean).sort()
   const relevant = names.filter((name) => (!name.endsWith('.md') || name === 'CLAUDE.md') && !name.startsWith('docs/') && !name.startsWith('.claude/') && name !== 'public/health.json')
@@ -68,6 +69,9 @@ export async function releaseIdentity(root, run) {
   if (/fixture|localhost|127\.0\.0\.1|\.invalid/i.test(config.VITE_SUPABASE_URL || '') || config.VITE_SUPABASE_ANON_KEY === 'local-fixture' || /fixture|localhost|127\.0\.0\.1|\.invalid/i.test(config.VITE_AI_ENDPOINT || '')) {
     throw new Error('当前配置指向假数据或本地服务，不能用来生成发布文件。')
   }
+  if (publish && !hasSupabaseConfig(config.VITE_SUPABASE_URL, config.VITE_SUPABASE_ANON_KEY)) {
+    throw new Error('发布需要有效的 Supabase URL 和 anon key。')
+  }
   const identity = {
     plan: PLAN_VERSION, node: process.version,
     sourceDigest: source.digest('hex'),
@@ -77,8 +81,8 @@ export async function releaseIdentity(root, run) {
   return { ...identity, key: digest(JSON.stringify(identity)) }
 }
 
-export async function checkedBuild({ root, run, log }) {
-  const identity = await releaseIdentity(root, run)
+export async function checkedBuild({ root, run, log, publish }) {
+  const identity = await releaseIdentity(root, run, { publish })
   const directory = join(releaseDirectory(root), 'checked', identity.key)
   try {
     const receipt = JSON.parse(await readFile(join(directory, 'check.json'), 'utf8'))
@@ -102,7 +106,7 @@ export async function checkedBuild({ root, run, log }) {
       await run('npm', args)
     }
     await writeFile(healthPath, originalHealth)
-    if ((await releaseIdentity(root, run)).key !== identity.key) throw new Error('检查期间源码、依赖或构建配置发生变化，请重新检查。')
+    if ((await releaseIdentity(root, run, { publish })).key !== identity.key) throw new Error('检查期间源码、依赖或构建配置发生变化，请重新检查。')
     if ((await run('git', ['status', '--porcelain', '--untracked-files=all'], { capture: true })).trim()) throw new Error('检查后工作区出现改动，检查结果未保存。请处理改动后重试。')
     const health = JSON.parse(await readFile(join(artifact, 'health.json'), 'utf8'))
     if (health.app !== 'MathClassWebsite' || health.mode !== 'static-spa' || !Number.isFinite(Date.parse(health.buildTime))) throw new Error('构建缺少有效的班级站标记。')
@@ -137,8 +141,8 @@ export async function beginReleaseRecord(root, initial) {
   return { path, update }
 }
 
-export async function confirmCheckedBuild(build, { root, run }) {
-  if ((await releaseIdentity(root, run)).key !== build.receipt.identity.key) throw new Error('检查后源码、依赖或配置发生变化，已停止发布。')
+export async function confirmCheckedBuild(build, { root, run, publish }) {
+  if ((await releaseIdentity(root, run, { publish })).key !== build.receipt.identity.key) throw new Error('检查后源码、依赖或配置发生变化，已停止发布。')
   if (build.health.app !== 'MathClassWebsite' || build.health.mode !== 'static-spa' || build.health.sourceDigest !== build.receipt.identity.sourceDigest) throw new Error('构建标记与检查记录不一致，已停止发布。')
   if (digest(JSON.stringify(await fileManifest(build.directory))) !== build.receipt.artifactDigest) throw new Error('检查后的构建文件已被修改，已停止发布。')
 }

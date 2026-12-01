@@ -194,6 +194,45 @@ export async function checkRegressions({ scenario, baseUrl, rendered, assistantT
     assert.equal(await page.locator(selected).count(), 0)
   })
 
+  await scenario('lecture-index-retry', viewport, async page => {
+    let unavailable = true
+    await page.route('**/api/lecture', route => unavailable ? route.fulfill({ status: 503, body: '{}' }) : route.fallback())
+    const url = baseUrl + '/lecture/2026-11-19'
+    await page.goto(url)
+    const retry = page.getByRole('button', { name: '重试' })
+    await retry.waitFor()
+    assert.equal(page.url(), url)
+    assert.equal(await page.locator('.lec').getAttribute('data-page-ready'), 'error')
+    unavailable = false
+    await retry.click()
+    await rendered(page, '.lec-page:not([inert]) .lec-title')
+    assert.equal(page.url(), url)
+  })
+
+  await scenario('lecture-storage-full', viewport, async page => {
+    await page.goto(baseUrl + '/lecture/2026-11-19')
+    const question = page.locator('.lec-page:not([inert]) .lec-q').first()
+    const options = question.getByRole('radio')
+    await options.nth(0).click()
+    await question.locator('[aria-checked="true"]').waitFor()
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'mcw_lecture_answers_v2') {
+          Storage.prototype.setItem = write
+          throw new DOMException('Storage full', 'QuotaExceededError')
+        }
+        return write.call(this, key, value)
+      }
+    })
+    await options.nth(1).click()
+    await question.getByRole('status').waitFor()
+    assert.equal(await options.nth(0).getAttribute('aria-checked'), 'true')
+    await options.nth(1).click()
+    await question.getByRole('status').waitFor({ state: 'hidden' })
+    assert.equal(await options.nth(1).getAttribute('aria-checked'), 'true')
+  })
+
   await scenario('lecture-neighbors-and-gaps', viewport, async (page, fault) => {
     fault.lectureDays = Array.from({ length: 7 }, (_, index) => ({
       ...lectureSamples[0], date: `2026-11-${14 + index}`, title: `Lecture ${14 + index}`,

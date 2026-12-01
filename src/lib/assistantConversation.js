@@ -2,6 +2,8 @@
 // share one busy state so loading, sending, persistence and clearing cannot race.
 import { userErrorMessage } from './userFacingError'
 
+const truncatedNotice = '历史记录只保存了这条回答的一部分。'
+
 export function createAssistantConversation({ userId, history, request, onFirstQuestion, onAnswered }) {
   let state = { messages: [], ready: false, busy: !!userId, loading: false, partial: '', error: '', notice: '' }
   const listeners = new Set()
@@ -45,7 +47,8 @@ export function createAssistantConversation({ userId, history, request, onFirstQ
         ...(image ? { image: image.preview, imageData: { mimeType: image.mimeType, data: image.data } } : {}),
       }
       controller = new AbortController()
-      emit({ messages: [...previous, userMessage], busy: true, loading: true, error: '' })
+      emit({ messages: [...previous, userMessage], busy: true, loading: true, error: '',
+        notice: state.notice === truncatedNotice ? '' : state.notice })
       try {
         if (!previous.length) onFirstQuestion?.(userMessage)
         const reply = await request([...previous, userMessage], {
@@ -60,6 +63,7 @@ export function createAssistantConversation({ userId, history, request, onFirstQ
             saved = await history.saveTurn(userId, userMessage, reply)
             if (token !== generation) return false
             if (saved.mode !== 'official') throw new Error('History unavailable')
+            if (saved.truncated) emit({ notice: truncatedNotice })
           } catch {
             uncertainWrite = true
             if (token === generation) emit({ notice: '本轮回答已收到，但云端保存未确认。请保留此页面；刷新或换设备可能看不到本轮对话。' })
@@ -93,9 +97,9 @@ export function createAssistantConversation({ userId, history, request, onFirstQ
         if (token !== generation) return false
         emit({ messages: [], notice: mode === 'official' ? '' : '对话仅保留在本次页面中。' })
         return true
-      } catch {
+      } catch (error) {
         uncertainClear = true
-        if (token === generation) emit({ error: '删除结果未确认。请刷新后核对这段对话。' })
+        if (token === generation) emit({ error: userErrorMessage(error, '删除结果未确认。请刷新后核对这段对话。') })
         return false
       } finally {
         if (token === generation) emit({ busy: uncertainClear })

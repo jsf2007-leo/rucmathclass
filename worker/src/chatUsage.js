@@ -64,11 +64,12 @@ function recordUsage(kv, key, entry) {
   return kv.put(key, JSON.stringify(entry), { metadata: entry })
 }
 
-export async function reserveUsage(env, { userId, today, input, tools, wantSearch }) {
+export async function reserveUsage(env, { userId, today, input, tools, wantSearch, signal }) {
   const prefix = 'usage:' + today.slice(0, 7) + ':'
   const totals = await monthUsage(env.LECTURE, prefix, today, userId)
   const plan = planUsage({ ...totals, inputTokens: reserveTokens(input, tools), wantSearch })
   if (!plan) return null
+  signal?.throwIfAborted()
   const key = prefix + crypto.randomUUID()
   await recordUsage(env.LECTURE, key + ':reserve', { day: today, userId, search: plan.search, reservedMicros: plan.amount })
   return { key, day: today, userId, search: plan.search }

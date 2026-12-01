@@ -4,7 +4,7 @@ import { validateCatalog } from '../../src/lib/resourcePolicy.js'
 import { monthlyBudget } from './chatUsage.js'
 import worker from './index.js'
 import { runSiteTool } from './chatTools.js'
-import { catalogKey, publishResources, readResources, resourceState, rollbackResources } from './resourceStore.js'
+import { catalogKey, rollbackKey, publishResources, readResources, resourceState, rollbackResources } from './resourceStore.js'
 import { applyProposal, updateResources } from './resourceUpdate.js'
 import { probeResource } from './resourceLinks.js'
 
@@ -168,4 +168,35 @@ it('reads and rolls back old snapshots, and searches subjects from the public ed
 
 it.each(['这门课介绍实分析。', '', undefined])('requires a subject for every proposed addition', subject => {
   expect(() => applyProposal(seed, { remove: [seed[0].id], add: [{ ...newItem(0), subject }] })).toThrow('学科名')
+})
+
+it('finishes cleanup of the same rollback after a backup deletion fails', async () => {
+  const kv = memory()
+  let state = await resourceState(kv)
+  for (let week = 1; week <= 8; week++) {
+    const items = seed.map((item, index) => index ? item : { ...item, title: 'Version ' + week })
+    state = await publishResources(kv, state, items, 'week-' + week)
+  }
+  const remove = kv.delete
+  kv.delete = vi.fn(remove).mockRejectedValueOnce(Error('cleanup failed'))
+  await expect(rollbackResources(kv)).rejects.toThrow('cleanup failed')
+  const restored = await resourceState(kv)
+  expect(restored.items[0].title).toBe('Version 7')
+  expect(await rollbackResources(kv)).toEqual(restored)
+  expect((await kv.list({ prefix: 'resources:backup:' })).keys).toHaveLength(8)
+  expect((await rollbackResources(kv)).items[0].title).toBe('Version 6')
+})
+
+it('confirms a lost final cleanup receipt without asking for a second rollback', async () => {
+  const kv = memory()
+  await publishResources(kv, await resourceState(kv), seed, 'week-1')
+  const remove = kv.delete
+  kv.delete = async key => {
+    await remove(key)
+    if (key === rollbackKey) throw Error('receipt lost')
+  }
+  const restored = await rollbackResources(kv)
+  expect(restored.previous).toBeNull()
+  expect(await resourceState(kv)).toEqual(restored)
+  expect(await kv.get(rollbackKey)).toBeNull()
 })

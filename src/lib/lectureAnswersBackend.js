@@ -14,6 +14,8 @@ export async function syncLectureDay(userId, day, picks, signal, client = supaba
     const { data: row, error } = await run(forDay(table().select(columns)))
     if (error) throw error
     const remote = mergePicks(row?.answers)
+    // 明确点击以这次首次读到的版本为准，CAS 重试沿用原时间，不越过后来的作答。
+    if (typeof picks === 'function') picks = picks(remote)
     const answers = mergePicks(remote, picks)
     if (samePicks(remote, answers)) return answers
     signal.throwIfAborted()

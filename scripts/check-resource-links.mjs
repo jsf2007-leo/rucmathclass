@@ -3,7 +3,11 @@
 import { resourceCategories } from '../src/data/resourceCatalog.js'
 
 const entries = resourceCategories.flatMap((shelf) =>
-  (shelf.items || []).map((it) => ({ shelf: shelf.label, title: it.title, url: it.url })),
+  shelf.items.flatMap(item => {
+    const links = [{ shelf: shelf.label, title: item.title, url: item.url }]
+    if (item.textbookUrl) links.push({ shelf: shelf.label, title: item.title + '（免费教材）', url: item.textbookUrl })
+    return links
+  }),
 )
 console.log(`共 ${entries.length} 条外链`)
 const results = { ok: 0, redirect: [], broken: [], error: [] }

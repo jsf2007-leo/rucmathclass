@@ -216,3 +216,28 @@ it('fills in today when it has no article yet', async () => {
   expect(requested[0]).toContain('2026-11-20')
   expect(requested[1]).toContain(date)
 })
+
+it('keeps the edited article and its index entry when a poll finishes late', async () => {
+  reply({ status: 'queued', id: 'pending-edit' })
+  await tick()
+  const edited = { ...day, title: 'Manuscrit relu' }
+  upstream.mockImplementationOnce(async () => {
+    await store(edited)
+    return Response.json(completed(day))
+  })
+  await tick()
+  expect(await kv.get('day:' + date, 'json')).toEqual(edited)
+  expect(await lectureIndex(kv, date)).toEqual([lectureSummary(edited)])
+  expect((await kv.list({ prefix: 'pending:' + date })).keys).toEqual([])
+})
+
+it('only the instance that still owns the reservation submits the missing article', async () => {
+  vi.resetModules()
+  const first = await import('./lectureGeneration.js')
+  vi.resetModules()
+  const second = await import('./lectureGeneration.js')
+  reply({ status: 'queued', id: 'one-task' })
+  await Promise.all([first.generateLectures(env, now), second.generateLectures(env, now)])
+  expect(upstream).toHaveBeenCalledTimes(1)
+  expect(await kv.get('pending:' + date, 'json')).toMatchObject({ id: 'one-task' })
+})

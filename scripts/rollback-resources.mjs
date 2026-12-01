@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { writeLectureKV } from './batch/seed.mjs'
-import { rollbackResources } from '../worker/src/resourceStore.js'
+import { rollbackKey, rollbackResources } from '../worker/src/resourceStore.js'
 
 const mode = process.argv[2]
 if (!['--remote', '--local'].includes(mode) || process.argv.length !== 3) {
@@ -14,7 +14,14 @@ function run(action, key, ...args) {
   ], { cwd: root, encoding: 'utf8' })
 }
 const state = await rollbackResources({
-  get: async key => JSON.parse(run('get', key, '--text')),
+  async get(key) {
+    // 线上读取不存在的键会报错。只有待完成的回滚记录允许缺省。
+    if (key === rollbackKey) {
+      const matches = JSON.parse(run('list', '--prefix', key))
+      if (!matches.some(entry => entry.name === key)) return null
+    }
+    return JSON.parse(run('get', key, '--text'))
+  },
   put: async (key, value) => writeLectureKV([{ key, value }], mode),
   delete: async key => run('delete', key),
 })

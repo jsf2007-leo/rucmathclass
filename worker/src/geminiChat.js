@@ -63,13 +63,20 @@ async function getChatModels(env, signal) {
   return FALLBACK_CHAIN
 }
 
+function candidateReply(event) {
+  const candidate = event.candidates?.[0]
+  const reason = candidate?.finishReason
+  if (reason && reason !== 'STOP') throw new Error('Gemini 回复未完成')
+  const text = candidate?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('') || ''
+  return { text, finished: reason === 'STOP' }
+}
+
 async function* geminiChunks(body) {
   let finished = false
   for await (const event of modelEvents(body)) {
-    const candidate = event.candidates?.[0]
-    const text = candidate?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('')
-    if (text) yield text
-    if (candidate?.finishReason === 'STOP') finished = true
+    const reply = candidateReply(event)
+    if (reply.text) yield reply.text
+    if (reply.finished) finished = true
   }
   if (!finished) throw new Error('Gemini 回复未完成')
 }
@@ -117,10 +124,8 @@ export async function geminiChat(contents, env, signal, origin, emit) {
       if (first.done) throw new Error('empty')
       return { text: first.value, model, chunks }
     }
-    const data = await upstream.json()
-    const parts = (((data.candidates || [])[0] || {}).content || {}).parts || []
-    const text = parts.map((p) => p.text).filter(Boolean).join('')
-    if (!text.trim()) throw new Error('empty')
+    const { text, finished } = candidateReply(await upstream.json())
+    if (!finished || !text.trim()) throw new Error('Gemini 回复未完成')
     return { text, model }
   }
 

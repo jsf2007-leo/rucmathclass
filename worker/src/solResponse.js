@@ -7,13 +7,13 @@ export const model = 'gpt-6.2-sol'
 export async function requestSol({ env, userId, signal, input, tools = [], instructions,
   wantSearch, requireSearch = false, emit = () => {} }) {
   const today = beijingDate(Date.now())
-  const ticket = await reserveUsage(env, { userId, today, input, tools, wantSearch })
+  const ticket = await reserveUsage(env, { userId, today, input, tools, wantSearch, signal })
   if (!ticket) return null
-  if (requireSearch && !ticket.search) {
+  if (signal.aborted || (requireSearch && !ticket.search)) {
     await settleUsage(env, ticket, { input_tokens: 0, output_tokens: 0 }, 0)
+    signal.throwIfAborted()
     return null
   }
-  signal.throwIfAborted()
   if (ticket.search) tools.push({ type: 'web_search', search_context_size: 'low' })
   const response = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST', redirect: 'manual', signal,

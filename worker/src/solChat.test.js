@@ -128,3 +128,26 @@ it('defaults to Sol using the existing KV and settles the cost before the next b
   }
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it.each(['read', 'reserve'])('releases unused quota when cancelled during the KV %s', async stage => {
+  const { env } = environment()
+  const controller = new AbortController()
+  const kv = env.LECTURE
+  const operation = stage === 'read' ? 'list' : 'put'
+  const original = kv[operation]
+  kv[operation] = vi.fn(async (...args) => {
+    const result = await original(...args)
+    controller.abort()
+    return result
+  })
+  vi.stubGlobal('fetch', vi.fn())
+  await expect(answerWithSol(contents, { ...context(env), signal: controller.signal }, vi.fn()))
+    .rejects.toHaveProperty('name', 'AbortError')
+  expect(fetch).not.toHaveBeenCalled()
+  if (stage === 'read') expect(kv.put).not.toHaveBeenCalled()
+  else {
+    const [reserve, settle] = kv.put.mock.calls
+    expect(settle[0]).toBe(reserve[0].replace(/:reserve$/, ':settle'))
+    expect(settle[2].metadata).toMatchObject({ searches: 0, costMicros: 0 })
+  }
+})

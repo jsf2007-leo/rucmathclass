@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { deploySite } from './deploySite.mjs'
 
@@ -13,10 +17,10 @@ function fixture(overrides = {}) {
     'ls-remote --exit-code origin refs/heads/mathclass/main': `${COMMIT}\trefs/heads/mathclass/main`,
     ...overrides,
   }
-  const build = { directory: '/site/.cache/checked/dist', health: { buildTime: '2026-10-05T04:00:00Z' }, receipt: { identity: { sourceDigest: 'source' }, artifactDigest: 'artifact', builtFrom: COMMIT, checkedAt: '2026-10-05T04:00:00Z' } }
+  const build = { files: { 'assets/app.js': 'hash' }, directory: '/site/.cache/checked/dist', health: { buildTime: '2026-10-05T04:00:00Z' }, receipt: { identity: { sourceDigest: 'source' }, artifactDigest: 'artifact', builtFrom: COMMIT, checkedAt: '2026-10-05T04:00:00Z' } }
   const config = {
     root: '/site', mode: '--check', env: {},
-    run: vi.fn(async (command, args) => { commands.push([command, ...args]); return command === 'git' ? results[args.join(' ')] || '' : '' }),
+    run: vi.fn(async (command, args) => { commands.push([command, ...args]); return command === 'git' ? results[args.join(' ')] || '' : command === 'ssh' ? '{"app":"MathClassWebsite"}' : '' }),
     isFile: async () => true,
     getCheckedBuild: vi.fn(async () => build), confirmBuild: vi.fn(async () => {}),
     beginRecord: vi.fn(async (initial) => { records.push(initial); return { path: '/record.json', update: async (patch) => records.push(patch) } }),
@@ -91,12 +95,19 @@ describe('班级站发布', () => {
     publish(); config.env.MATHCLASS_DEPLOY_SSH_KEY = "/keys/John's private key"
     await deploySite(config)
     const transfers = commands.filter(([name]) => name !== 'git')
-    expect(transfers).toHaveLength(2)
+    expect(transfers).toHaveLength(6)
     expect(transfers[0][0]).toBe('ssh')
-    expect(transfers[0].at(-1)).toBe("mkdir -p '/var/www/MathClassWebsite/dist'")
-    const rsync = transfers[1]
+    expect(transfers[0].at(-1)).toBe("cat '/var/www/MathClassWebsite/dist/health.json'")
+    expect(records).toContainEqual(expect.objectContaining({ sshTarget: {
+      host: 'example.invalid', directory: '/var/www/MathClassWebsite/dist', verified: true, app: 'MathClassWebsite',
+    } }))
+    expect(config.getCheckedBuild).toHaveBeenCalledWith({ publish: true })
+    expect(config.confirmBuild).toHaveBeenLastCalledWith(expect.anything(), { publish: true })
+    const rsync = transfers[2]
     expect(rsync[rsync.indexOf('-e') + 1]).toContain("'/keys/John'\\''s private key'")
     expect(rsync.slice(-2)).toEqual(['/site/.cache/checked/dist/', 'site@example.invalid:/var/www/MathClassWebsite/dist/'])
+    expect(transfers[3].at(-2)).toBe('/site/.cache/checked/dist/index.html')
+    expect(transfers[5]).toContain('-rclni')
     expect(config.live.verify).toHaveBeenCalledOnce()
     expect(records.at(-1)).toMatchObject({ result: 'success', phase: 'complete' })
     expect(JSON.stringify(records)).not.toContain('private key')
@@ -130,4 +141,65 @@ describe('班级站发布', () => {
     expect(records.at(-1)).toMatchObject({ result: 'failed', phase, exitCode: 9 })
     expect(JSON.stringify(records)).not.toContain('private-secret')
   })
+})
+
+it.each(['', 'broken', '{}', '{"app":"other-site"}'])('refuses a mismatched SSH directory even if the public site passes (%s)', async marker => {
+  const { config, commands, publish, records } = fixture()
+  publish()
+  const run = config.run
+  config.run = (command, ...args) => command === 'ssh' ? marker : run(command, ...args)
+  await expect(deploySite(config)).rejects.toThrow('班级站标记')
+  expect(commands.some(([command]) => command === 'rsync')).toBe(false)
+  expect(records.at(-1)).toMatchObject({ phase: 'identity', result: 'failed' })
+})
+
+it('copies changed bytes before switching the entry and ages retired chunks from cutover', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'assets-'))
+  const source = join(root, 'new'), target = join(root, 'served')
+  const old = new Date(Date.now() - 30 * 86400000)
+  try {
+    for (const dir of [source, target]) {
+      await mkdir(join(dir, 'assets'), { recursive: true })
+      await writeFile(join(dir, 'photo.webp'), dir === source ? 'new!' : 'old!')
+      await utimes(join(dir, 'photo.webp'), old, old)
+    }
+    await writeFile(join(source, 'assets/new.js'), 'new module')
+    await writeFile(join(source, 'index.html'), 'new entry')
+    await writeFile(join(target, 'index.html'), 'old entry')
+    await writeFile(join(target, 'assets/old.js'), 'old module')
+    await utimes(join(target, 'assets/old.js'), old, old)
+    const { config, publish } = fixture()
+    publish()
+    const build = await config.getCheckedBuild()
+    build.directory = source
+    const original = config.run
+    const entriesAtUpload = []
+    config.run = async (name, args, options = {}) => {
+      if (name === 'ssh' && options.input) {
+        const command = args.at(-1).replace("cd '/var/www/MathClassWebsite/dist' && ", '')
+        return execFileSync('sh', ['-c', command], { cwd: target, input: options.input, encoding: 'utf8' })
+      }
+      if (name !== 'rsync') return original(name, args, options)
+      if (args.at(-2).endsWith('/index.html')) {
+        expect(await readFile(join(target, 'assets/new.js'), 'utf8')).toBe('new module')
+        expect(await readFile(join(target, 'photo.webp'), 'utf8')).toBe('new!')
+        entriesAtUpload.push(await readFile(join(target, 'index.html'), 'utf8'))
+      }
+      const transport = args.indexOf('-e')
+      return execFileSync('rsync', [...args.slice(0, transport), args.at(-2), target + '/'], { encoding: 'utf8' })
+    }
+    build.files = { 'assets/new.js': 'hash' }
+    await deploySite(config)
+    expect(entriesAtUpload).toEqual(['old entry'])
+    expect(await readFile(join(target, 'index.html'), 'utf8')).toBe('new entry')
+    expect(await readFile(join(target, 'assets/old.js'), 'utf8')).toBe('old module')
+    const mark = join(target, '.asset-retirement/assets/old.js')
+    const recent = new Date(Date.now() - 6.9 * 86400000)
+    await utimes(mark, recent, recent)
+    await deploySite(config)
+    expect(await readFile(join(target, 'assets/old.js'), 'utf8')).toBe('old module')
+    await utimes(mark, old, old)
+    await deploySite(config)
+    await expect(readFile(join(target, 'assets/old.js'))).rejects.toHaveProperty('code', 'ENOENT')
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

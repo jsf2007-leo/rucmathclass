@@ -47,7 +47,7 @@ export function createReleaseHttp(fetchImpl = fetch) {
       return { app: health.app, buildTime: health.buildTime, sourceDigest: health.sourceDigest || null }
     },
     async verify(build) {
-      const paths = Object.keys(build.files).filter((path) => path === 'index.html' || path === 'health.json' || /\.(js|css)$/.test(path))
+      const paths = Object.keys(build.files).filter((path) => path === 'index.html' || path === 'health.json' || /\.(js|css|webp|png|jpe?g|gif|svg|ico|avif|woff2?|ttf|otf|eot)$/i.test(path))
       const results = []
       for (let i = 0; i < paths.length; i += 4) {
         const batch = await Promise.all(paths.slice(i, i + 4).map(async (path) => {
