@@ -61,6 +61,9 @@ export async function rollbackResources(kv) {
     if (previous?.revision !== plan.target) throw new Error('未能读取上一份留底')
     restored = await publishResources(kv, old, previous.items, old.week, previous.previous, plan.revision)
   }
-  await kv.delete(rollbackKey)
+  try { await kv.delete(rollbackKey) } catch (error) {
+    // 若只是清理回执丢失，确认记录已经消失即可结束，避免要求用户再回滚一次。
+    if (await kv.get(rollbackKey, 'json') !== null) throw error
+  }
   return restored
 }

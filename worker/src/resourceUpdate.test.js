@@ -4,7 +4,7 @@ import { validateCatalog } from '../../src/lib/resourcePolicy.js'
 import { monthlyBudget } from './chatUsage.js'
 import worker from './index.js'
 import { runSiteTool } from './chatTools.js'
-import { catalogKey, publishResources, readResources, resourceState, rollbackResources } from './resourceStore.js'
+import { catalogKey, rollbackKey, publishResources, readResources, resourceState, rollbackResources } from './resourceStore.js'
 import { applyProposal, updateResources } from './resourceUpdate.js'
 import { probeResource } from './resourceLinks.js'
 
@@ -185,4 +185,18 @@ it('finishes cleanup of the same rollback after a backup deletion fails', async 
   expect(await rollbackResources(kv)).toEqual(restored)
   expect((await kv.list({ prefix: 'resources:backup:' })).keys).toHaveLength(8)
   expect((await rollbackResources(kv)).items[0].title).toBe('Version 6')
+})
+
+it('confirms a lost final cleanup receipt without asking for a second rollback', async () => {
+  const kv = memory()
+  await publishResources(kv, await resourceState(kv), seed, 'week-1')
+  const remove = kv.delete
+  kv.delete = async key => {
+    await remove(key)
+    if (key === rollbackKey) throw Error('receipt lost')
+  }
+  const restored = await rollbackResources(kv)
+  expect(restored.previous).toBeNull()
+  expect(await resourceState(kv)).toEqual(restored)
+  expect(await kv.get(rollbackKey)).toBeNull()
 })
