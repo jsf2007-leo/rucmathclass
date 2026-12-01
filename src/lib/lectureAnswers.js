@@ -26,22 +26,25 @@ export function createLectureAnswers({ userId, local, sync, now = Date.now }) {
     const work = (queues.get(day) || ready).then(async () => {
       if (run.signal.aborted) return
       const choices = mergePicks(state[day], read()[day]?.answers)
-      if (pick) {
-        // 初读和先前点击都已出队，才给这次明确选择确定版本。
-        lastPick = Math.max(now(), lastPick + 1, (choices[pick.index]?.at || 0) + 1)
-        choices[pick.index] = { key: pick.key, at: lastPick }
+      let selected
+      const applyClick = (remote = {}) => {
+        const knownAt = Math.max(choices[pick.index]?.at || 0, remote[pick.index]?.at || 0)
+        lastPick = Math.max(now(), lastPick + 1, knownAt + 1)
+        selected = { ...choices, [pick.index]: { key: pick.key, at: lastPick } }
+        return selected
       }
       let confirmed, online = false
       if (userId) {
         try {
-          confirmed = await sync(userId, day, choices, run.signal)
+          confirmed = await sync(userId, day, pick ? applyClick : choices, run.signal)
           online = true
         } catch { /* 表缺失和网络失败都走本机保存。 */ }
       }
       if (run.signal.aborted) return
       if (!online && !pick) return
       try {
-        const rows = await local.save(owner, day, confirmed || choices, online, () => !run.signal.aborted)
+        const answers = confirmed || selected || applyClick()
+        const rows = await local.save(owner, day, answers, online, () => !run.signal.aborted)
         confirmed = rows[day]?.answers || confirmed
       } catch { /* 只有云端已确认时，仍可显示所选答案。 */ }
       if (confirmed && !run.signal.aborted) publish({ ...state, [day]: mergePicks(confirmed, state[day]) })
