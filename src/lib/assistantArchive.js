@@ -1,5 +1,6 @@
 import { createAssistantConversation } from './assistantConversation'
 import { questionTitle } from './aiAssistantBackend'
+import { userErrorMessage } from './userFacingError'
 
 const readError = '对话列表加载失败。请刷新后重试。'
 const deleteError = '删除结果未确认。请刷新后核对这段对话。'
@@ -71,8 +72,8 @@ export function createAssistantArchive({ userId, history, request }) {
       } else {
         await history.deleteConversation(userId, entry)
       }
-    } catch {
-      if (token === generation) emit({ deletions: clearDeletion(id), error: conversation?.getSnapshot().error || deleteError })
+    } catch (error) {
+      if (token === generation) emit({ deletions: clearDeletion(id), error: conversation?.getSnapshot().error || userErrorMessage(error, deleteError) })
       return
     }
     if (token !== generation) return

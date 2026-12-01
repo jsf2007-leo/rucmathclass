@@ -4,7 +4,7 @@ import { fakeSupabase } from '../test/fakeSupabase'
 import { clearMessages, deleteConversation, fetchConversations, fetchMessages, saveTurn } from './aiAssistantBackend'
 
 const harness = vi.hoisted(() => ({ client: null }))
-vi.mock('./supabase', () => ({ isSupabaseConfigured: true, supabase: { from: (...args) => harness.client.from(...args) } }))
+vi.mock('./supabase', () => ({ isSupabaseConfigured: true, supabase: { from: (...args) => harness.client.from(...args), rpc: (...args) => harness.client.rpc(...args) } }))
 function legacyDatabase(messages, migrated = () => false) {
   return { ...messages, from(table) {
     if (table !== 'ai_conversations') return messages.from(table)
@@ -95,7 +95,7 @@ it('rechecks migration before deleting from an open legacy archive even after a 
   await archive.remove('legacy')
   expect(messages.rows).toEqual(before)
   expect(messages.calls.filter(call => call.action === 'delete')).toEqual([])
-  expect(archive.getSnapshot().error).toContain('刷新')
+  expect(archive.getSnapshot().error).toBe('对话列表已更新，请刷新页面。')
   archive.dispose()
 })
 
@@ -105,4 +105,36 @@ it('only deletes the named conversation at the observed version for this account
   harness.client = fakeSupabase([entry, ...others])
   await deleteConversation('alice', entry)
   expect(harness.client.rows).toEqual(others)
+})
+
+it.each(['legacy', 'thread'])('flags partial history and keeps the full answer on the page (%s)', async id => {
+  const db = fakeSupabase()
+  db.rpc = (_name, args) => ({ abortSignal: async () => {
+    db.rows.push({ id: 1, role: 'model', user_id: 'reader', conversation_id: id, content: args.p_reply })
+    return { data: new Date(1).toISOString() }
+  } })
+  harness.client = db
+  const reply = '文'.repeat(19999) + '📖结论'
+  const history = { fetchConversations: async () => ({ mode: id === 'legacy' ? 'legacy' : 'official', entries: [] }),
+    fetchMessages, saveTurn, deleteConversation }
+  const archive = createAssistantArchive({ userId: 'reader', history, request: async () => ({ role: 'model', content: reply }) })
+  await archive.initialize()
+  const thread = archive.thread(id)
+  await thread.initialize()
+  await thread.send('请解释')
+  expect(thread.getSnapshot().messages.at(-1).content).toBe(reply)
+  expect(thread.getSnapshot().notice).toBe('历史记录只保存了这条回答的一部分。')
+  const reopened = await fetchMessages('reader', 200, id)
+  expect(reopened.messages.find(message => message.role === 'model').content).toBe('文'.repeat(19999))
+  archive.dispose()
+})
+
+it('saves exactly 20,000 text units and reports whether any of the answer was lost', async () => {
+  for (const suffix of ['', '结论']) {
+    harness.client = fakeSupabase()
+    const prefix = '文'.repeat(20000)
+    const saved = await saveTurn('reader', { content: '问题' }, { content: prefix + suffix })
+    expect(saved.truncated).toBe(Boolean(suffix))
+    expect(harness.client.rows[1].content).toBe(prefix)
+  }
 })

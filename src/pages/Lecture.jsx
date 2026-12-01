@@ -14,7 +14,7 @@ const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
 // 法语标点前后的空格换成不换行空格，« 和 ? 不会单独落到行首或行尾。
 const nb = (text) => text.replace(/« /g, '«\u00a0').replace(/ ([»?!:;])/g, '\u00a0$1')
 
-function Recto({ day, chosen, onChoose, onTurn }) {
+function Recto({ day, chosen, saveFailures, onChoose, onTurn }) {
   return (
     <article className="lec-sheet" lang="fr">
       <h2 className="lec-title">{nb(day.title)}</h2>
@@ -43,6 +43,7 @@ function Recto({ day, chosen, onChoose, onTurn }) {
                 )
               })}
             </div>
+            {saveFailures?.[index] && <p className="lec-note" lang="zh-CN" role="status">本题未保存，可以再试。</p>}
             {question.note ? <p className="lec-note">{question.note}</p> : null}
           </li>
         ))}
@@ -125,7 +126,7 @@ function Verso({ day, chosen, onTurn }) {
   )
 }
 
-function ReadingPaper({ day, chosen, onChoose }) {
+function ReadingPaper({ day, chosen, saveFailures, onChoose }) {
   const [verso, setVerso] = useState(false)
   const [turning, setTurning] = useState(false)
   const paper = useRef(null)
@@ -148,7 +149,7 @@ function ReadingPaper({ day, chosen, onChoose }) {
   // 翻动时保留正在读的一面及其滚动位置。另一面刚挂载，从顶部开始。
   return <div ref={paper} className={`lec-paper${turning ? ' is-turning' : ''}${verso ? '' : ' to-recto'}`} inert={turning ? '' : undefined}>
     {(!verso || turning) && <div className="lec-scroll" data-flip-scroll="">
-      <Recto day={day} chosen={chosen} onChoose={onChoose} onTurn={turn} />
+      <Recto day={day} chosen={chosen} saveFailures={saveFailures} onChoose={onChoose} onTurn={turn} />
     </div>}
     {(verso || turning) && <div className="lec-scroll lec-paper-back" data-flip-scroll="">
       <Verso day={day} chosen={chosen} onTurn={turn} />
@@ -157,7 +158,7 @@ function ReadingPaper({ day, chosen, onChoose }) {
 }
 
 // 档案：像书架一样按日期列出全部往期，最新在上。
-function Archive({ days, onOpen, onPrefetch, onHome, scrollRef }) {
+function Archive({ days, indexFailed, retryIndex, onOpen, onPrefetch, onHome, scrollRef }) {
   // 空闲时先取最新三篇；手指按下时再取被点的那篇。
   useEffect(() => {
     if (!days?.length) return undefined
@@ -171,10 +172,15 @@ function Archive({ days, onOpen, onPrefetch, onHome, scrollRef }) {
   }, [days, onPrefetch])
 
   return (
-    <main className="lec" data-page-ready={Boolean(days)}>
+    <main className="lec" data-page-ready={indexFailed ? 'error' : Boolean(days)}>
       <PageNav onBack={onHome} />
       <div className="lec-scroll" ref={scrollRef}>
-        <ol className="lec-archive">
+        {indexFailed && <div className="lec-archive">
+          <p className="page-notice" role="status">阅读目录加载失败。{' '}
+            <button type="button" className="text-action" onClick={retryIndex}>重试</button>
+          </p>
+        </div>}
+        {days && <ol className="lec-archive">
           {[...(days || [])].reverse().map((day) => (
             <li key={day.date}>
               <button type="button" className="lec-entry" onPointerDown={() => onPrefetch(day.date)} onClick={() => onOpen(day.date)}>
@@ -183,14 +189,14 @@ function Archive({ days, onOpen, onPrefetch, onHome, scrollRef }) {
               </button>
             </li>
           ))}
-        </ol>
+        </ol>}
       </div>
     </main>
   )
 }
 
 // 阅读：一天一页，左右翻到相邻的日子，地址随当前这一天更新。
-function Reader({ days, articles, date, failed, onRetry, answers, onChoose }) {
+function Reader({ days, articles, date, failed, onRetry, answers, saveFailures, onChoose }) {
   const navigate = useNavigate()
   const location = useLocation()
   // 只在打开时定位；之后左右翻只改地址，不重建页面栈。
@@ -232,7 +238,7 @@ function Reader({ days, articles, date, failed, onRetry, answers, onChoose }) {
               style={{ zIndex: 10 + index, transform: index <= initial ? 'none' : 'translateX(105%) rotate(2.2deg)' }}
               aria-label={entry.title}
             >
-              {day ? <ReadingPaper day={day} chosen={chosen} onChoose={(i, key) => onChoose(day.date, i, key)} /> :
+              {day ? <ReadingPaper day={day} chosen={chosen} saveFailures={saveFailures[day.date]} onChoose={(i, key) => onChoose(day.date, i, key)} /> :
                 entry.date === date && ready && <div className="lec-load" role="status">
                   <button type="button" className="text-action" onClick={onRetry}>重试</button>
                 </div>}
@@ -248,9 +254,10 @@ export default function Lecture({ account }) {
   const navigate = useNavigate()
   const { date } = useParams()
   const archiveScroll = useArchiveScroll()
-  const { days, articles, failed, prefetch, retry } = useLectureLibrary(date)
+  const { days, articles, failed, prefetch, retry, indexFailed, retryIndex } = useLectureLibrary(date)
   const availableDate = days?.some((day) => day.date === date) ? date : null
   const answers = useSyncExternalStore(account.subscribe, account.getSnapshot)
+  const saveFailures = useSyncExternalStore(account.subscribe, account.getSaveFailures)
   useEffect(() => {
     account.view(availableDate)
     return () => { account.view(null) }
@@ -261,11 +268,11 @@ export default function Lecture({ account }) {
     navigate('/')
   }, [navigate])
 
-  if (!date || !days) {
-    return <Archive days={days} scrollRef={archiveScroll} onHome={goHome} onPrefetch={prefetch} onOpen={(day) => {
+  if (!date || !days || (indexFailed && !availableDate)) {
+    return <Archive days={days} indexFailed={indexFailed} retryIndex={retryIndex} scrollRef={archiveScroll} onHome={goHome} onPrefetch={prefetch} onOpen={(day) => {
       navigate(`/lecture/${day}`, { state: { fromArchive: true } })
     }} />
   }
   if (!availableDate) return <Navigate to="/lecture" replace />
-  return <Reader days={days} articles={articles} date={date} failed={failed} onRetry={retry} answers={answers} onChoose={account.choose} />
+  return <Reader days={days} articles={articles} date={date} failed={failed} onRetry={retry} answers={answers} saveFailures={saveFailures} onChoose={account.choose} />
 }

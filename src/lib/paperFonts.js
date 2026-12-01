@@ -1,7 +1,7 @@
 // Only request faces and Unicode subsets needed by the paper being opened.
 // Parked shelves and neighbouring articles are already mounted for the page turn.
 const sheets = '.mag-page, .bib-page, .lec-page'
-const ready = '[data-page-ready="true"], .cor-body[aria-busy="false"], .page-status[role="alert"]'
+const ready = '[data-page-ready="true"], [data-page-ready="error"], .cor-body[aria-busy="false"], .page-status[role="alert"]'
 const chineseFont = '"Noto Serif SC"'
 const coverage = new Map()
 const loadedText = new Map()

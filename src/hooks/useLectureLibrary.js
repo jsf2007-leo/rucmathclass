@@ -14,6 +14,8 @@ export function useLectureLibrary(date) {
   const [index, setIndex] = useState(null)
   const [missing, setMissing] = useState([])
   const hasIndex = useRef(false)
+  const indexRequest = useRef(null)
+  const [indexFailed, setIndexFailed] = useState(false)
   const [articles, setArticles] = useState({})
   const [failed, setFailed] = useState({})
   const [attempt, retry] = useReducer((count) => count + 1, 0)
@@ -43,19 +45,43 @@ export function useLectureLibrary(date) {
   }, [])
 
   // 进入档案时刷新索引，直接打开单日也先读一次索引。
-  useEffect(() => {
-    if (hasIndex.current && !inArchive) return
+  const retryIndex = useCallback(() => {
+    if (indexRequest.current) return
     const request = new AbortController()
+    indexRequest.current = request
     getJSON('/api/lecture', request.signal).then((index) => {
       if (!Array.isArray(index)) throw new Error('档案格式错误')
       const entries = index.filter((row) => /^\d{4}-\d{2}-\d{2}$/.test(row?.date) &&
         Number.isFinite(Date.parse(row.date)) && typeof row.title === 'string' && typeof row.level === 'string')
       if (request.signal.aborted) return
       hasIndex.current = true
+      setIndexFailed(false)
       setIndex(entries.sort((a, b) => a.date.localeCompare(b.date)))
-    }).catch(() => { if (!request.signal.aborted) setIndex((prev) => prev || []) })
-    return () => request.abort()
-  }, [inArchive])
+    }).catch(() => {
+      if (request.signal.aborted) return
+      hasIndex.current = false
+      setIndexFailed(true)
+    }).finally(() => { if (indexRequest.current === request) indexRequest.current = null })
+  }, [])
+
+  useEffect(() => {
+    if (inArchive || !hasIndex.current) retryIndex()
+    return () => {
+      indexRequest.current?.abort()
+      indexRequest.current = null
+    }
+  }, [inArchive, retryIndex])
+
+  useEffect(() => {
+    if (!indexFailed) return
+    const visible = () => { if (document.visibilityState === 'visible') retryIndex() }
+    window.addEventListener('online', retryIndex)
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      window.removeEventListener('online', retryIndex)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [indexFailed, retryIndex])
 
   useEffect(() => {
     const position = index?.findIndex((entry) => entry.date === date) ?? -1
@@ -78,5 +104,5 @@ export function useLectureLibrary(date) {
   const prefetch = useCallback((key) => { load(key).catch(() => {}) }, [load])
 
   const days = useMemo(() => index?.filter((row) => !missing.includes(row.date)) ?? null, [index, missing])
-  return { days, articles, failed, prefetch, retry }
+  return { days, articles, failed, prefetch, retry, indexFailed, retryIndex }
 }

@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from './supabase'
+import { UserFacingError } from './userFacingError'
 import { withRequestDeadline } from './requestDeadline'
 
 export const AI_MESSAGES_TABLE = 'ai_messages'
@@ -72,13 +73,15 @@ export async function saveTurn(userId, userMessage, reply, conversationId = LEGA
   if (!userId) throw new Error('saveTurn: userId is required.')
 
   const question = (userMessage.content + (userMessage.imageData ? '\n[此问题附有图片；图片仅在发送时的页面内可用，继续问图请重新上传。]' : '')).slice(0, 20000)
-  const answer = reply.content.slice(0, 20000)
+  // 截断时不能把一个字符的 UTF-16 代理对拆开传给数据库。
+  const answer = reply.content.slice(0, 20000).replace(/[\uD800-\uDBFF]$/, '')
+  const truncated = answer.length < reply.content.length
   if (conversationId !== LEGACY_ID) {
     const { data, error } = await withRequestDeadline((signal) => supabase.rpc('save_ai_turn', {
       p_user_id: userId, p_id: conversationId, p_title: title, p_question: question, p_reply: answer,
     }).abortSignal(signal))
     if (error) throw error
-    return { mode: 'official', updated_at: data }
+    return { mode: 'official', updated_at: data, truncated }
   }
 
   const created = Date.now()
@@ -88,7 +91,7 @@ export async function saveTurn(userId, userMessage, reply, conversationId = LEGA
   const { data, error } = await withRequestDeadline((signal) => supabase.from(AI_MESSAGES_TABLE).insert(rows).select('id').abortSignal(signal))
   if (isMissingTable(error)) return { mode: 'compat' }
   if (error) throw error
-  return { mode: 'official', updated_at: rows[1].created_at, lastMessageId: data?.at(-1)?.id }
+  return { mode: 'official', updated_at: rows[1].created_at, truncated, lastMessageId: data?.at(-1)?.id }
 }
 
 export async function deleteConversation(userId, entry) {
@@ -112,7 +115,7 @@ export async function clearMessages(userId, lastMessageId) {
   // 旧标签页可能刚续写过。最后一条消息的版本无法证明库仍是单段模式。
   const { error: schemaError } = await withRequestDeadline((signal) => supabase.from(conversationsTable)
     .select('id').eq('user_id', userId).limit(1).abortSignal(signal))
-  if (!schemaError) throw new Error('Conversation schema changed')
+  if (!schemaError) throw new UserFacingError('对话列表已更新，请刷新页面。')
   if (!isMissingTable(schemaError)) throw schemaError
   if (!latest) return { mode: 'official' }
   if (lastMessageId != null && latest.id !== lastMessageId) throw new Error('Conversation changed')

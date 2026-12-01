@@ -4,6 +4,7 @@ export function createLectureAnswers({ userId, local, sync, now = Date.now }) {
   const owner = userId || 'guest'
   const listeners = new Set()
   const queues = new Map()
+  let saveFailures = {}
   let state = {}, scope, ready, visible, lastPick = 0
 
   function publish(next) {
@@ -47,7 +48,15 @@ export function createLectureAnswers({ userId, local, sync, now = Date.now }) {
         const rows = await local.save(owner, day, answers, online, () => !run.signal.aborted)
         confirmed = rows[day]?.answers || confirmed
       } catch { /* 只有云端已确认时，仍可显示所选答案。 */ }
-      if (confirmed && !run.signal.aborted) publish({ ...state, [day]: mergePicks(confirmed, state[day]) })
+      if (run.signal.aborted) return
+      if (pick) {
+        const failures = { ...saveFailures[day] }
+        if (confirmed) delete failures[pick.index]
+        else failures[pick.index] = true
+        saveFailures = { ...saveFailures, [day]: failures }
+      }
+      publish(confirmed ? { ...state, [day]: mergePicks(confirmed, state[day]) } : state)
+      return Boolean(confirmed)
     }).finally(() => { if (queues.get(day) === work) queues.delete(day) })
     queues.set(day, work)
     return work
@@ -68,6 +77,7 @@ export function createLectureAnswers({ userId, local, sync, now = Date.now }) {
 
   return {
     getSnapshot: () => state,
+    getSaveFailures: () => saveFailures,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     refresh, retryPending,
     start() {
