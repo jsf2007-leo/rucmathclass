@@ -119,3 +119,37 @@ it('reads again before saving another tab’s answers and ignores invalid local 
   expect(tab1.getSnapshot()[day]).toEqual({ 0: b, 1: { key: 'C', at: 100 } })
   expect(mergePicks({ 0: [], 1: { key: 'A', at: -1 }, nope: 'B', 3: 'too-long-an-option' })).toEqual({})
 })
+
+it('only fills missing question numbers when both guest and account answers have no timestamp', async () => {
+  const { account, disk, db, local } = setup()
+  disk.setItem('mcw_lecture_answers_v1', JSON.stringify({ [day]: { 0: 'B', 1: 'C' } }))
+  db.rows.push({ user_id: 'alice', day, answers: { 0: { key: 'A', at: 0 } }, updated_at: new Date(20).toISOString() })
+  const reader = account('alice')
+  await reader.start()
+  const expected = { 0: { key: 'A', at: 0 }, 1: { key: 'C', at: 0 } }
+  expect(db.rows[0].answers).toEqual(expected)
+  expect(reader.getSnapshot()[day]).toEqual(expected)
+  expect(local.read('alice')[day]).toEqual({ answers: expected, pending: false })
+  expect(local.read('guest')).toEqual({})
+})
+
+it('dates the first click after the initial read from a faster device', async () => {
+  const { account, sync, db } = setup()
+  db.rows.push({ user_id: 'alice', day, answers: { 0: { key: 'A', at: 60100 } }, updated_at: new Date(20).toISOString() })
+  const reading = Promise.withResolvers(), resume = Promise.withResolvers()
+  sync.mockImplementationOnce(async (...args) => {
+    reading.resolve()
+    await resume.promise
+    return syncLectureDay(...args, db)
+  })
+  const reader = account('alice')
+  await reader.start()
+  const initial = reader.view(day)
+  await reading.promise
+  const saved = reader.choose(day, 0, 'B')
+  expect(reader.getSnapshot()[day]).toBeUndefined()
+  resume.resolve()
+  await Promise.all([initial, saved])
+  expect(db.rows[0].answers[0]).toEqual({ key: 'B', at: 60101 })
+  expect(reader.getSnapshot()[day][0]).toEqual(db.rows[0].answers[0])
+})

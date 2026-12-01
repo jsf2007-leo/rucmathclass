@@ -14,7 +14,7 @@ export function mergePicks(...sources) {
       if (!pick || typeof pick.key !== 'string' || !pick.key.length || pick.key.length > 8 ||
           !Number.isSafeInteger(pick.at) || pick.at < 0) continue
       const old = result[index]
-      if (!old || pick.at > old.at || (pick.at === old.at && pick.key > old.key)) {
+      if (!old || pick.at > old.at || (pick.at > 0 && pick.at === old.at && pick.key > old.key)) {
         result[index] = { key: pick.key, at: pick.at }
       }
     }
@@ -75,7 +75,8 @@ export function answerStorage(storage, locks) {
       return change((book) => {
         if (!active()) return { days: {} }
         const days = book[owner] ||= {}
-        const answers = mergePicks(days[day]?.answers, picks)
+        // 无时间的冲突以账号已确认的答案为准，本机仍可补充其他题。
+        const answers = confirmedOnline ? mergePicks(picks, days[day]?.answers) : mergePicks(days[day]?.answers, picks)
         const pending = !confirmedOnline || !samePicks(answers, picks)
         if (!Object.keys(answers).length || (samePicks(answers, days[day]?.answers) && days[day]?.pending === pending)) return { days }
         days[day] = { answers, pending }

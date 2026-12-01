@@ -25,7 +25,12 @@ export function createLectureAnswers({ userId, local, sync, now = Date.now }) {
     if (!pick && queues.has(day)) return queues.get(day)
     const work = (queues.get(day) || ready).then(async () => {
       if (run.signal.aborted) return
-      const choices = mergePicks(state[day], read()[day]?.answers, pick)
+      const choices = mergePicks(state[day], read()[day]?.answers)
+      if (pick) {
+        // 初读和先前点击都已出队，才给这次明确选择确定版本。
+        lastPick = Math.max(now(), lastPick + 1, (choices[pick.index]?.at || 0) + 1)
+        choices[pick.index] = { key: pick.key, at: lastPick }
+      }
       let confirmed, online = false
       if (userId) {
         try {
@@ -39,7 +44,7 @@ export function createLectureAnswers({ userId, local, sync, now = Date.now }) {
         const rows = await local.save(owner, day, confirmed || choices, online, () => !run.signal.aborted)
         confirmed = rows[day]?.answers || confirmed
       } catch { /* 只有云端已确认时，仍可显示所选答案。 */ }
-      if (confirmed && !run.signal.aborted) publish({ ...state, [day]: mergePicks(state[day], confirmed) })
+      if (confirmed && !run.signal.aborted) publish({ ...state, [day]: mergePicks(confirmed, state[day]) })
     }).finally(() => { if (queues.get(day) === work) queues.delete(day) })
     queues.set(day, work)
     return work
@@ -83,8 +88,7 @@ export function createLectureAnswers({ userId, local, sync, now = Date.now }) {
       if (day && userId) return save(day)
     },
     choose(day, index, key) {
-      lastPick = Math.max(now(), lastPick + 1, (state[day]?.[index]?.at || 0) + 1)
-      return save(day, { [index]: { key, at: lastPick } })
+      return save(day, { index, key })
     },
   }
 }
