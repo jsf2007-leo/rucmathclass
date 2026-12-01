@@ -1,13 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createAssistantArchive } from './assistantArchive'
 import { fakeSupabase } from '../test/fakeSupabase'
 import { clearMessages, deleteConversation, fetchConversations, fetchMessages, saveTurn } from './aiAssistantBackend'
 
 const harness = vi.hoisted(() => ({ client: null }))
 vi.mock('./supabase', () => ({ isSupabaseConfigured: true, supabase: { from: (...args) => harness.client.from(...args) } }))
+function legacyDatabase(messages, migrated = () => false) {
+  return { ...messages, from(table) {
+    if (table !== 'ai_conversations') return messages.from(table)
+    if (migrated()) return fakeSupabase().from(table)
+    const missing = { select: () => missing, eq: () => missing, order: () => missing, limit: () => missing,
+      abortSignal: async () => ({ error: { code: 'PGRST205' } }) }
+    return missing
+  } }
+}
+
 describe('assistant history repository', () => {
   it('bounds clearing to the observed rows and preserves a concurrently inserted message and other users', async () => {
     harness.client = fakeSupabase([{ id: 1, user_id: 'u1' }, { id: 2, user_id: 'u1' }, { id: 3, user_id: 'u2' }])
     harness.client.beforeWrite = () => harness.client.rows.push({ id: 4, user_id: 'u1' })
+    harness.client = legacyDatabase(harness.client)
     await clearMessages('u1')
     expect(harness.client.rows).toEqual([{ id: 3, user_id: 'u2' }, { id: 4, user_id: 'u1' }])
   })
@@ -35,6 +47,7 @@ describe('assistant history repository', () => {
   })
   it('旧库收到列表加载后的新消息时，保留两条记录', async () => {
     harness.client = fakeSupabase([{ user_id: 'u1', id: 1 }, { user_id: 'u1', id: 2 }])
+    harness.client = legacyDatabase(harness.client)
     await expect(deleteConversation('u1', { id: 'legacy', lastMessageId: 1 })).rejects.toThrow()
     expect(harness.client.rows).toHaveLength(2)
   })
@@ -53,4 +66,43 @@ describe('assistant history repository', () => {
     expect(harness.client.rows[0].content).toContain('重新上传')
     expect(JSON.stringify(harness.client.rows)).not.toContain('PRIVATE_IMAGE')
   })
+})
+
+it('rechecks migration before deleting from an open legacy archive even after a fresh turn', async () => {
+  const uid = 'reader'
+  const messages = fakeSupabase([{ id: 1, user_id: uid, role: 'user', content: '旧问题', created_at: new Date(1).toISOString() }])
+  let migrated = false, nextId = 2
+  const from = messages.from
+  messages.from = table => {
+    const query = from(table)
+    const insert = query.insert
+    query.insert = rows => insert(rows.map(row => ({ ...row, id: nextId++, conversation_id: 'legacy-day' })))
+    return query
+  }
+  harness.client = legacyDatabase(messages, () => migrated)
+  const history = { fetchConversations, fetchMessages, saveTurn, deleteConversation }
+  const archive = createAssistantArchive({ userId: uid, history, request: async () => ({ role: 'model', content: '本地回答' }) })
+  await archive.initialize()
+  expect(archive.getSnapshot().mode).toBe('legacy')
+  const thread = archive.thread('legacy')
+  await thread.initialize()
+  migrated = true
+  messages.rows[0].conversation_id = 'legacy-day'
+  for (const role of ['user', 'model']) messages.rows.push({ id: nextId++, user_id: uid, role, conversation_id: 'new-thread' })
+  await thread.send('回到旧页面继续问')
+  expect(archive.getSnapshot().entries[0].lastMessageId).toBe(5)
+  const before = structuredClone(messages.rows)
+  await archive.remove('legacy')
+  expect(messages.rows).toEqual(before)
+  expect(messages.calls.filter(call => call.action === 'delete')).toEqual([])
+  expect(archive.getSnapshot().error).toContain('刷新')
+  archive.dispose()
+})
+
+it('only deletes the named conversation at the observed version for this account', async () => {
+  const entry = { id: 'one', updated_at: 'v1', user_id: 'alice' }
+  const others = [{ ...entry, id: 'two' }, { ...entry, user_id: 'bob' }]
+  harness.client = fakeSupabase([entry, ...others])
+  await deleteConversation('alice', entry)
+  expect(harness.client.rows).toEqual(others)
 })

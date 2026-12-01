@@ -109,6 +109,11 @@ export async function clearMessages(userId, lastMessageId) {
     .select('id').eq('user_id', userId).order('id', { ascending: false }).limit(1).abortSignal(signal).maybeSingle())
   if (isMissingTable(readError)) return { mode: 'compat' }
   if (readError) throw readError
+  // 旧标签页可能刚续写过。最后一条消息的版本无法证明库仍是单段模式。
+  const { error: schemaError } = await withRequestDeadline((signal) => supabase.from(conversationsTable)
+    .select('id').eq('user_id', userId).limit(1).abortSignal(signal))
+  if (!schemaError) throw new Error('Conversation schema changed')
+  if (!isMissingTable(schemaError)) throw schemaError
   if (!latest) return { mode: 'official' }
   if (lastMessageId != null && latest.id !== lastMessageId) throw new Error('Conversation changed')
   const { error } = await withRequestDeadline((signal) => supabase.from(AI_MESSAGES_TABLE).delete()
