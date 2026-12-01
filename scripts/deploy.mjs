@@ -19,8 +19,8 @@ try {
   await withReleaseLock(root, () => deploySite({
     root, mode: process.argv[2] || '--check', env: process.env, run,
     isFile: async (path) => { try { return (await stat(path)).isFile() } catch { return false } },
-    getCheckedBuild: () => checkedBuild({ root, run, log: console.log }),
-    confirmBuild: (build) => confirmCheckedBuild(build, { root, run }),
+    getCheckedBuild: ({ publish }) => checkedBuild({ root, run, log: console.log, publish }),
+    confirmBuild: (build, { publish }) => confirmCheckedBuild(build, { root, run, publish }),
     beginRecord: (initial) => beginReleaseRecord(root, initial),
     live: createReleaseHttp(),
     log: console.log,

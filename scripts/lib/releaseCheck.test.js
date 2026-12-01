@@ -118,3 +118,16 @@ describe('复用已检查的发布文件', () => {
     await expect(releaseIdentity(f.root, f.run)).rejects.toThrow('CLOUDFLARE_ENV')
   })
 })
+
+it.each([['', ''], ['https://project.example.org', '   '], ['YOUR_SUPABASE_URL', 'key'],
+  ['https://project.example.org', 'YOUR_SUPABASE_ANON_KEY'], ['bad-url', 'key']])(
+  '空值、占位和无效地址只能做本地检查（%s）', async (url, key) => {
+    const f = await fixture()
+    vi.stubEnv('VITE_SUPABASE_URL', url)
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', key)
+    await checkedBuild(f)
+    await expect(checkedBuild({ ...f, publish: true })).rejects.toThrow('Supabase URL 和 anon key')
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://project.example.org')
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'example-public-key')
+    await expect(checkedBuild({ ...f, publish: true })).resolves.toHaveProperty('health.app', 'MathClassWebsite')
+  })

@@ -8,7 +8,7 @@ const ORIGINS = new Set([
   'ssh://git@github.com/jsfjsf20070513-a11y/rucmathclass.git',
 ])
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`
-const STAGES = { preflight: '发布前核对', checks: '本地检查', before: '读取线上版本', transfer: '上传文件', verify: '核对线上文件' }
+const STAGES = { preflight: '发布前核对', checks: '本地检查', before: '读取线上版本', identity: '核对 SSH 目标', transfer: '上传文件', verify: '核对线上文件' }
 
 // 发布顺序可以用假 Git、假传输和假 HTTP 完整检查，不需要服务器凭据。
 export async function deploySite({ root, mode, env, run, isFile, getCheckedBuild, confirmBuild, beginRecord, live, log }) {
@@ -39,10 +39,11 @@ export async function deploySite({ root, mode, env, run, isFile, getCheckedBuild
       await requireRemote()
     }
     await enter('checks')
-    const build = await getCheckedBuild()
+    const publish = mode === '--publish'
+    const build = await getCheckedBuild({ publish })
     await requireClean()
     if (await git('rev-parse', 'HEAD') !== commit || await git('branch', '--show-current') !== branch) throw new Error('检查期间提交或分支发生变化，请重新检查。')
-    await confirmBuild(build)
+    await confirmBuild(build, { publish })
     if (mode === '--check') {
       log(`本地检查通过：${commit}\n构建时间：${build.health.buildTime}\n未连接服务器、未发布。`)
       return build
@@ -53,10 +54,16 @@ export async function deploySite({ root, mode, env, run, isFile, getCheckedBuild
     await requireClean()
     if (await git('rev-parse', 'HEAD') !== commit || await git('branch', '--show-current') !== branch) throw new Error('读取线上版本期间提交或分支发生变化，已停止发布。')
     await requireRemote()
-    await confirmBuild(build)
-    await enter('transfer', { previous })
+    await confirmBuild(build, { publish })
     const ssh = ['ssh', '-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=accept-new']
-    await run('ssh', [...ssh.slice(1), `${user}@${host}`, `mkdir -p '${REMOTE_DIR}'`])
+    const target = `${user}@${host}`
+    const identity = { host, directory: REMOTE_DIR, verified: false }
+    await enter('identity', { previous, sshTarget: identity })
+    const marker = await run('ssh', [...ssh.slice(1), target, `cat '${REMOTE_DIR}/health.json'`], { capture: true })
+    let app
+    try { app = JSON.parse(marker)?.app } catch { /* 缺少有效标记时停止传输。 */ }
+    if (app !== 'MathClassWebsite') throw new Error('SSH 目标目录缺少班级站标记，已停止发布。')
+    await enter('transfer', { sshTarget: { ...identity, verified: true, app } })
     await run('rsync', ['-av', '--delete', '-e', ssh.map(shellQuote).join(' '), `${build.directory}/`, `${user}@${host}:${REMOTE_DIR}/`])
     await enter('verify')
     const verified = await live.verify(build)

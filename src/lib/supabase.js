@@ -1,11 +1,10 @@
+import { hasSupabaseConfig } from './supabaseConfig'
 import { createClient } from '@supabase/supabase-js'
 import { fetchAuthResponse } from './authTransport'
 import { normalizeRoutePath } from './routePath'
 
 export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
 export const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
-
-const hasRealValue = (value = '') => value && !value.startsWith('YOUR_SUPABASE_')
 
 // Capture explicit recovery callback failures before the SDK cleans the URL.
 export const recoveryCallbackFailed = typeof window !== 'undefined'
@@ -15,9 +14,7 @@ export const recoveryCallbackFailed = typeof window !== 'undefined'
     return params.has('error') || params.has('error_code')
   })
 
-export const isSupabaseConfigured = Boolean(
-  hasRealValue(supabaseUrl) && hasRealValue(supabaseAnonKey),
-)
+export const isSupabaseConfigured = hasSupabaseConfig(supabaseUrl, supabaseAnonKey)
 
 export const SUPABASE_MISSING_MESSAGE =
   '账号服务暂时不可用。请稍后再试。'

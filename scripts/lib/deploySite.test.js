@@ -16,7 +16,7 @@ function fixture(overrides = {}) {
   const build = { directory: '/site/.cache/checked/dist', health: { buildTime: '2026-10-05T04:00:00Z' }, receipt: { identity: { sourceDigest: 'source' }, artifactDigest: 'artifact', builtFrom: COMMIT, checkedAt: '2026-10-05T04:00:00Z' } }
   const config = {
     root: '/site', mode: '--check', env: {},
-    run: vi.fn(async (command, args) => { commands.push([command, ...args]); return command === 'git' ? results[args.join(' ')] || '' : '' }),
+    run: vi.fn(async (command, args) => { commands.push([command, ...args]); return command === 'git' ? results[args.join(' ')] || '' : command === 'ssh' ? '{"app":"MathClassWebsite"}' : '' }),
     isFile: async () => true,
     getCheckedBuild: vi.fn(async () => build), confirmBuild: vi.fn(async () => {}),
     beginRecord: vi.fn(async (initial) => { records.push(initial); return { path: '/record.json', update: async (patch) => records.push(patch) } }),
@@ -93,7 +93,12 @@ describe('班级站发布', () => {
     const transfers = commands.filter(([name]) => name !== 'git')
     expect(transfers).toHaveLength(2)
     expect(transfers[0][0]).toBe('ssh')
-    expect(transfers[0].at(-1)).toBe("mkdir -p '/var/www/MathClassWebsite/dist'")
+    expect(transfers[0].at(-1)).toBe("cat '/var/www/MathClassWebsite/dist/health.json'")
+    expect(records).toContainEqual(expect.objectContaining({ sshTarget: {
+      host: 'example.invalid', directory: '/var/www/MathClassWebsite/dist', verified: true, app: 'MathClassWebsite',
+    } }))
+    expect(config.getCheckedBuild).toHaveBeenCalledWith({ publish: true })
+    expect(config.confirmBuild).toHaveBeenLastCalledWith(expect.anything(), { publish: true })
     const rsync = transfers[1]
     expect(rsync[rsync.indexOf('-e') + 1]).toContain("'/keys/John'\\''s private key'")
     expect(rsync.slice(-2)).toEqual(['/site/.cache/checked/dist/', 'site@example.invalid:/var/www/MathClassWebsite/dist/'])
@@ -130,4 +135,14 @@ describe('班级站发布', () => {
     expect(records.at(-1)).toMatchObject({ result: 'failed', phase, exitCode: 9 })
     expect(JSON.stringify(records)).not.toContain('private-secret')
   })
+})
+
+it.each(['', 'broken', '{}', '{"app":"other-site"}'])('refuses a mismatched SSH directory even if the public site passes (%s)', async marker => {
+  const { config, commands, publish, records } = fixture()
+  publish()
+  const run = config.run
+  config.run = (command, ...args) => command === 'ssh' ? marker : run(command, ...args)
+  await expect(deploySite(config)).rejects.toThrow('班级站标记')
+  expect(commands.some(([command]) => command === 'rsync')).toBe(false)
+  expect(records.at(-1)).toMatchObject({ phase: 'identity', result: 'failed' })
 })
