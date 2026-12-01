@@ -35,6 +35,7 @@ function extractDay(response, date, recentTitles) {
 async function finish(kv, date, status, failures) {
   if (failures.length) await kv.put(`result:${date}`, JSON.stringify({ status, failures }))
   await kv.delete(`pending:${date}`)
+  await kv.delete(`pending:${date}:submission`)
 }
 
 async function advance(env, date, now) {
@@ -46,7 +47,7 @@ async function advance(env, date, now) {
   if (await kv.get(`day:${date}`)) {
     // 上次可能已发布正文，但尚未收好诊断记录。
     if (pending) await finish(kv, date, 'published', pending.failures)
-    if (reservation) await kv.delete(reservationKey)
+    else if (reservation) await kv.delete(reservationKey)
     return
   }
   if (await kv.get(`result:${date}`)) {
@@ -71,7 +72,9 @@ async function advance(env, date, now) {
   } else if (!env.OPENAI_API_KEY) {
     problems = ['未配置 OPENAI_API_KEY']
   } else if (!id) {
-    await kv.put(reservationKey, JSON.stringify({ attempt: failures.length + 1, started }))
+    const owner = crypto.randomUUID()
+    await kv.put(reservationKey, JSON.stringify({ attempt: failures.length + 1, started, owner }))
+    if ((await kv.get(reservationKey, 'json'))?.owner !== owner) return
   }
   try {
     if (!problems) response = await openai(env, id, id ? undefined : lectureRequest(date, model, titles))
@@ -95,7 +98,9 @@ async function advance(env, date, now) {
   if (!problems && response?.status === 'completed') {
     const result = extractDay(response, date, titles)
     if (!result.problems.length) {
-      await kv.put(`day:${date}`, JSON.stringify(result.day), { metadata: lectureSummary(result.day) })
+      if (await kv.get(`day:${date}`) === null) {
+        await kv.put(`day:${date}`, JSON.stringify(result.day), { metadata: lectureSummary(result.day) })
+      }
       await finish(kv, date, 'published', failures)
       return
     }
