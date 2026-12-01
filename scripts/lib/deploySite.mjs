@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 
 const REMOTE_DIR = '/var/www/MathClassWebsite/dist'
+const retentionScript = readFileSync(new URL('./assetRetention.sh', import.meta.url), 'utf8')
 const ORIGINS = new Set([
   'https://github.com/jsfjsf20070513-a11y/rucmathclass',
   'https://github.com/jsfjsf20070513-a11y/rucmathclass.git',
@@ -64,8 +66,21 @@ export async function deploySite({ root, mode, env, run, isFile, getCheckedBuild
     try { app = JSON.parse(marker)?.app } catch { /* 缺少有效标记时停止传输。 */ }
     if (app !== 'MathClassWebsite') throw new Error('SSH 目标目录缺少班级站标记，已停止发布。')
     await enter('transfer', { sshTarget: { ...identity, verified: true, app } })
-    await run('rsync', ['-av', '--delete', '-e', ssh.map(shellQuote).join(' '), `${build.directory}/`, `${user}@${host}:${REMOTE_DIR}/`])
+    const destination = `${target}:${REMOTE_DIR}/`
+    const transport = ['-e', ssh.map(shellQuote).join(' ')]
+    const protectedAssets = ['--filter', 'P /assets/***', '--exclude=/.asset-retirement/']
+    const assets = Object.keys(build.files).filter(path => path.startsWith('assets/'))
+    const maintainAssets = (phase, paths = []) => run('ssh', [...ssh.slice(1), target,
+      `cd '${REMOTE_DIR}' && sh -s -- ${phase} ${paths.map(shellQuote).join(' ')}`], { input: retentionScript })
+    await maintainAssets('prepare', assets)
+    await run('rsync', ['-av', '--checksum', '--delete', ...protectedAssets, '--exclude=/index.html',
+      ...transport, `${build.directory}/`, destination])
+    await run('rsync', ['-av', '--checksum', ...transport, `${build.directory}/index.html`, destination])
+    await maintainAssets('retire')
     await enter('verify')
+    const differences = await run('rsync', ['-rclni', '--delete', ...protectedAssets, ...transport,
+      `${build.directory}/`, destination], { capture: true })
+    if (differences.trim()) throw new Error('服务器文件与本次构建不同。')
     const verified = await live.verify(build)
     await record.update({ phase: 'complete', result: 'success', finishedAt: new Date().toISOString(), verified })
     log(`班级站文件已发布，线上文件核对通过：${commit}\n记录：${record.path}`)

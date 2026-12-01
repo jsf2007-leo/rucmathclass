@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { createReleaseHttp } from './releaseHttp.mjs'
 
-const bodies = { 'index.html': '<html><body>班级站</body></html>', 'health.json': '{"app":"MathClassWebsite","buildTime":"2026-10-05T04:00:00Z"}', 'assets/app.js': 'app', 'assets/page.js': 'lazy page', 'assets/app.css': 'style' }
+const bodies = { 'index.html': '<html><body>班级站</body></html>', 'health.json': '{"app":"MathClassWebsite","buildTime":"2026-10-05T04:00:00Z"}', 'assets/app.js': 'app', 'assets/page.js': 'lazy page', 'assets/app.css': 'style', 'portraits/photo.webp': 'photo', 'assets/serif.woff2': 'font' }
 const files = Object.fromEntries(Object.entries(bodies).map(([path, body]) => [path, createHash('sha256').update(body).digest('hex')]))
 const build = { files, health: JSON.parse(bodies['health.json']) }
 const respond = (url) => new Response(bodies[new URL(url).pathname.slice(1) || 'index.html'])
@@ -17,7 +17,7 @@ const withHomepage = (body, headers = cfHeaders) => createReleaseHttp(async (url
 describe('发布后的线上验收', () => {
   it('核对首页、health、入口及各页脚本和样式，限制目标并设置超时', async () => {
     const request = vi.fn(async (url) => respond(url))
-    expect((await createReleaseHttp(request).verify(build)).files).toHaveLength(5)
+    expect((await createReleaseHttp(request).verify(build)).files).toHaveLength(7)
     for (const [url, options] of request.mock.calls) {
       expect(url.origin).toBe('https://rucmathclass.com')
       expect(url.search).toBe('')
@@ -29,7 +29,7 @@ describe('发布后的线上验收', () => {
     const live = createReleaseHttp(async (url) => new URL(url).search ? respond(url) : new Response('old cached file'))
     await expect(live.verify(build)).rejects.toThrow('与本次构建不同')
   })
-  it.each(['index.html', 'health.json', 'assets/page.js', 'assets/app.css'])('不能放过文件错误：%s', async (wrong) => {
+  it.each(['index.html', 'health.json', 'assets/page.js', 'assets/app.css', 'portraits/photo.webp', 'assets/serif.woff2'])('不能放过文件错误：%s', async (wrong) => {
     const live = createReleaseHttp(async (url) => (new URL(url).pathname.slice(1) || 'index.html') === wrong ? new Response('old file') : respond(url))
     await expect(live.verify(build)).rejects.toThrow('与本次构建不同')
   })
@@ -39,7 +39,7 @@ describe('发布后的线上验收', () => {
       check: 'known-cloudflare-jsd', originalHash: files['index.html'],
       receivedHash: createHash('sha256').update(injected()).digest('hex'),
     })
-    expect(result.files.filter(({ check }) => check === 'exact')).toHaveLength(4)
+    expect(result.files.filter(({ check }) => check === 'exact')).toHaveLength(6)
   })
   it.each([
     ['正文改变', injected().replace('班级站', '别的网站')],
