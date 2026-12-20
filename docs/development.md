@@ -131,9 +131,15 @@ rsync 按内容比较文件。资源上传完成后再切换首页。退出当�
 
 上传后核对用户平时访问的首页、版本文件、脚本、样式、图片和字体。Cloudflare 当前会给首页插入检测脚本。检查只在比较内容时去掉已核实的完整脚本，其余内容必须与构建一致。脚本模板变化也会报错。记录保存在 `.cache/mathclass-release/records/`，失败也会记录停止位置。文件核对通过不能代替真实账号和 AI 验证。上传失败可能只更新了部分文件，脚本不会自动回滚，也不会把失败记为成功。
 
-发布目录固定为 `/var/www/MathClassWebsite/dist`。此命令不发布 Worker，不改服务器配置，不操作同机的青协网站和代理服务。构建中的 `health.json` 会另加一串根据源码计算的校验值，用来确认发布文件对应哪份源码；它仍不检查数据库或 AI。
+发布目录固定为 `/var/www/MathClassWebsite/dist`。发布命令只更新网站文件，不改动 Worker、服务器配置或其他服务。构建中的 `health.json` 会另加一串根据源码计算的校验值，用来确认发布文件对应哪份源码；它仍不检查数据库或 AI。
 
 [deployment/nginx/](../deployment/nginx/) 是仓库里的服务器配置，不能据此宣称已在生产生效。Worker 独立构建和部署，见它的 [接口说明](../worker/README.md)。
+
+### 班级网站的加密连接
+
+2026 年 12 月 20 日核实，`rucmathclass.com` 和 `www.rucmathclass.com` 使用 HTTPS。Cloudflare 也通过 HTTPS 连接提供网页的服务器（源站）。两条规则只对这两个域名的 HTTPS 请求生效，一条指定源站端口 `8443`，另一条用 `Full (strict)` 模式验证源站证书。
+
+更换源站时，先在新机安装这两个域名的证书和私钥，并准备好[班级网站配置](../deployment/nginx/mathclasswebsite.conf)。私钥不进仓库。运行 `nginx -t`，检查通过后再加载配置。确认 Cloudflare 已把两个域名的请求都转到新机，再分别访问 `/health`。应当看到 `MathClassWebsite`，响应头 `X-Mathclass-Origin` 的值应为 `TLSv1.3` 或 `TLSv1.2`。
 
 ## 最近一次发布核验
 
