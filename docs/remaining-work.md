@@ -2,16 +2,10 @@
 
 这里只保留已确认而尚未修复、发布或验证的事项。完成后删除对应条目。以往的发布结果见[历史记录](development.md#历史发布记录)。
 
-## Cloudflare 检测与统计脚本
-
-2026-11-01 通过 Cloudflare API 确认，班级站已开启 Bot Fight Mode 的 JavaScript 检测和 Web Analytics 自动注入。当次核验通过了登录、当时的背词页和 AI 流程。当时的页面安全规则（CSP）阻止了这两类脚本。先核实线上是否仍有这个问题。
-
-候选修正方案是在 CSP 响应头中使用每次响应独立的 nonce，并允许统计脚本来源。先在测试环境核对注入后的 HTML、CSP 和发布核验器，再安排线上配置变更。实现依据见 [Cloudflare 检测脚本与 CSP](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/#if-you-have-a-content-security-policy-csp) 和 [统计脚本的 CSP 要求](https://developers.cloudflare.com/web-analytics/faq/#what-do-i-need-to-add-to-my-content-security-policy-csp)。
-
 ## 需要在线上验证
 
-- 用两个获准的测试账号核对注册、邮件确认和找回密码。切换账号后，分别检查阅读答案和对话有没有混在一起。模拟账号通过了本机检查，真实账号还没验证。
-- 核对班级助手实际使用的模型和额度。有回答也可能是备用模型在工作。另查登录后的语音缓存和断线恢复。
+- 2026-12-26 连续发送两封注册邮件后，找回密码的邮件请求返回 429。集中注册前核对项目的[发信限制](https://supabase.com/docs/guides/auth/rate-limits)，避免同学收不到邮件。
+- 验证登录后的语音缓存和断线恢复。
 - 本机已用模拟时间核对目录和首页跨日。线上定时发布仍需核实。
 
 ## iCloud 同步冲突

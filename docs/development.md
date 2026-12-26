@@ -149,6 +149,12 @@ CI（GitHub 上的自动检查）的触发条件见 [ci.yml](../.github/workflow
 
 [deployment/nginx/](../deployment/nginx/) 是仓库里的服务器配置，不能据此宣称已在生产生效。Worker 独立构建和部署，见它的 [接口说明](../worker/README.md)。
 
+### 核对 Cloudflare 的检测和统计脚本
+
+班级网站的[安全响应头](../deployment/nginx/mathclass-security-headers.conf)给每次请求分配一个随机值（nonce）。[检测脚本](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/#if-you-have-a-content-security-policy-csp)和它创建的两个脚本都要使用这个值。浏览器每次重新请求首页时都要拿到完整页面，避免把新响应头和旧脚本放在一起。[统计脚本](https://developers.cloudflare.com/web-analytics/faq/#what-do-i-need-to-add-to-my-content-security-policy-csp)从 Cloudflare 加载，统计结果发回本站。（2026-12-26 确认）
+
+改配置前备份班级站的配置和网站文件。用 `nginx -t` 检查通过后再重新加载。分别打开两个网址，确认检测和统计脚本都能加载，刷新后随机值更新，控制台没有内容安全策略（CSP）拦截。若[发布检查](../scripts/lib/releaseHttp.mjs)报告首页不符，先对照构建文件和实际脚本，不要跳过首页核对。
+
 ### 班级网站的加密连接
 
 2026 年 12 月 20 日核实，`rucmathclass.com` 和 `www.rucmathclass.com` 使用 HTTPS。Cloudflare 也通过 HTTPS 连接提供网页的服务器（源站）。两条规则只对这两个域名的 HTTPS 请求生效，一条指定源站端口 `8443`，另一条用 `Full (strict)` 模式验证源站证书。
