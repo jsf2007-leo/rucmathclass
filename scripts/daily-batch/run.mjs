@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { dayMs, isCalendarDate } from '../../src/lib/calendarDate.js'
+import { defaultBatchModel } from '../batch/codex.mjs'
 import { modelFile, readJson, saveNew } from '../batch/files.mjs'
 import { checkRetainedParole, retainedParoles, checkPlan, dates, daySchema, editSchema, planSchema, readBatch, renderDay, reviewSchema, staticHistory, theoremDaySchema, theoremEditSchema } from './content.mjs'
 
@@ -71,7 +72,9 @@ async function main() {
   const { values } = parseArgs({ options: {
     start: { type: 'string' }, days: { type: 'string', default: '30' }, out: { type: 'string' },
     'keep-parole-from': { type: 'string' },
-    previous: { type: 'string' }, 'dry-run': { type: 'boolean' }, model: { type: 'string', default: 'gpt-6.2-astra' },
+    previous: { type: 'string' },
+    'dry-run': { type: 'boolean' },
+    model: { type: 'string', default: defaultBatchModel },
   } })
   const calendar = dates(values.start, Number(values.days))
   if (values['dry-run']) return console.log(calendar.join('\n'))

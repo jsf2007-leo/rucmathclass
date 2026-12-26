@@ -34,12 +34,14 @@ cp -R ../../../node_modules ./node_modules &&
 
 ### 每月写稿
 
-用 ChatGPT 订阅账号登录 Codex CLI。在仓库根目录运行以下命令。例子按 2027 年 1 月的 31 天排稿。
+本机的阅读出题和每日内容生成工具都默认使用 GPT-6.3 Astra，推理强度为高。可以用 `--model` 单独指定本次使用的模型。（2026-12-26 确认）
+
+用 ChatGPT 订阅账号登录 Codex CLI。下面以 2027 年 1 月的阅读排稿为例，在仓库根目录运行命令。
 
 ```bash
 batch=.cache/lecture-batch-2027-01-01
 node scripts/lecture-batch/run.mjs --start 2027-01-01 --days 31 \
-  --concurrency 4 --model gpt-6.2-astra --out "$batch"
+  --concurrency 4 --out "$batch"
 ```
 
 省略 `--out` 时，稿件保存在仓库的 `.cache/lecture-batch-<起始日期>/`。加 `--dry-run` 可离线查看排期。加 `--previous 上一批目录` 可让 GPT 排题时避开近期写过的题材。

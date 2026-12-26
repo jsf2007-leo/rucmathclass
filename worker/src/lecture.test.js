@@ -87,8 +87,12 @@ it('records all five failures privately and never indexes rejected output or res
   const result = await kv.get('result:' + date, 'json')
   expect(result.status).toBe('abandoned')
   expect(result.failures[0].problems).toContain('第 1 题：引用的原文在文章里找不到')
-  expect(result.failures.map((f) => f.model)).toEqual(['sol','sol','sol','astra','astra'].map((name) => 'gpt-6.2-' + name))
-  expect(upstream.mock.calls.map(([, args]) => JSON.parse(args.body).model)).toEqual(result.failures.map((f) => f.model))
+  const expectedModels = [
+    'gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.2-sol',
+    'gpt-6.3-astra', 'gpt-6.3-astra',
+  ]
+  expect(result.failures.map((f) => f.model)).toEqual(expectedModels)
+  expect(upstream.mock.calls.map(([, args]) => JSON.parse(args.body).model)).toEqual(expectedModels)
   expect(await kv.get('day:' + date)).toBeNull()
   expect(await kv.get('pending:' + date)).toBeNull()
 })

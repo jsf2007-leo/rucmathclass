@@ -5,7 +5,7 @@ import { beijingDate, dayMs, lectureIndex, lectureSummary, listLectureKeys } fro
 const api = 'https://api.openai.com/v1/responses'
 const processing = new Set()
 // 人工稿优先。缺稿才自动补写，前三次用 Sol，后两次用 Astra。
-const modelAt = (index) => index < 3 ? 'gpt-6.2-sol' : 'gpt-6.2-astra'
+const modelAt = (index) => index < 3 ? 'gpt-6.2-sol' : 'gpt-6.3-astra'
 
 async function openai(env, id, body) {
   const response = await fetch(id ? `${api}/${encodeURIComponent(id)}` : api, {
