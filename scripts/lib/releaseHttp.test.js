@@ -66,6 +66,23 @@ describe('发布后的线上验收', () => {
       check: 'known-cloudflare-jsd', originalHash: files['index.html'],
     })
   })
+  it('检测脚本的三个随机值必须与本次响应的脚本规则一致', async () => {
+    const nonce = 'a1b2c3d4'.repeat(4)
+    const headers = {
+      ...cfHeaders,
+      'content-security-policy': `default-src 'self'; script-src 'self' 'nonce-${nonce}';`,
+    }
+    const script = jsdNovember
+      .replace('<script>', `<script nonce="${nonce}">`)
+      .replace('d.innerHTML=', `d.nonce='${nonce}';d.innerHTML=`)
+      .replace('a.src=', `a.nonce='${nonce}';a.src=`)
+    const result = await withHomepage(injected(script), headers).verify(build)
+    expect(result.files.find(file => file.path === 'index.html')?.originalHash).toBe(files['index.html'])
+    const wrongNonce = script.replace(`a.nonce='${nonce}'`, "a.nonce='<nonce>'")
+    await expect(withHomepage(injected(wrongNonce), headers).verify(build)).rejects.toThrow('与本次构建不同')
+    await expect(withHomepage(injected(script), cfHeaders).verify(build)).rejects.toThrow('与本次构建不同')
+    await expect(withHomepage(injected(jsdNovember), headers).verify(build)).rejects.toThrow('与本次构建不同')
+  })
   it.each([
     ['URL 的 ray 不一致', jsdNovember.replace('main.js?ray=0123456789abcdef', 'main.js?ray=fedcba9876543210')],
     ['URL 多了参数', jsdNovember.replace('main.js?ray=0123456789abcdef', 'main.js?ray=0123456789abcdef&other=1')],

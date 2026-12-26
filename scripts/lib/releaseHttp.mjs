@@ -2,12 +2,29 @@ import { createHash } from 'node:crypto'
 
 const SITE = 'https://rucmathclass.com'
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
-// 公网实测的 Cloudflare JSD 完整脚本，只替换请求中的 ray 和时间。
-// 模板改变就停止验收；不能宽泛删除 script 或只凭 /cdn-cgi/ 路径放行。
+// 对照公网实测的完整脚本。只替换核对过的请求编号、时间和随机值。
+// 模板改变就停止验收，不能只凭 /cdn-cgi/ 路径放行。
 const CLOUDFLARE_JSD_HASHES = new Set([
   '6d6461bd4913a7ca818f91936d4eac138eba3a8fd68f90a74203f65c7f4b29cf', // 2026-10-05
   'cc88e56a4704e7be304b6f3978ed268eabc5df1b510e3f296ea0ab5ddaa20f55', // 2026-11-01
+  'dd6ffc638b3733f3d3e92640f1001c739962e79da2d3484957ea43cad73195aa', // 2026-12-26，带 nonce
 ])
+
+function cloudflareScript(html, end, headers) {
+  const policy = headers.get('content-security-policy') || ''
+  const sources = /(?:^|;)\s*script-src\s+([^;]+)/i.exec(policy)?.[1] || ''
+  const nonce = /(?:^|\s)'nonce-([a-f0-9]{32})'(?=\s|$)/.exec(sources)?.[1]
+  if (sources.includes("'nonce-") && !nonce) return null
+  const tag = nonce ? `<script nonce="${nonce}">` : '<script>'
+  const start = html.lastIndexOf(tag, end)
+  if (start < 0) return null
+  const script = html.slice(start, end)
+  if (!nonce) return { start, script }
+  // 外层标签和脚本内创建的两个标签都要使用响应头里的同一个值。
+  const parts = script.split(nonce)
+  if (parts.length !== 4) return null
+  return { start, script: parts.join('<nonce>') }
+}
 
 function withoutKnownCloudflareScript(bytes, headers) {
   if (headers.get('server') !== 'cloudflare' || !headers.get('content-type')?.startsWith('text/html')) return null
@@ -17,9 +34,9 @@ function withoutKnownCloudflareScript(bytes, headers) {
   const html = bytes.toString('latin1')
   const closing = /<\/body>\s*<\/html>\s*$/.exec(html)
   if (!closing) return null
-  const start = html.lastIndexOf('<script>', closing.index)
-  if (start < 0) return null
-  const script = html.slice(start, closing.index)
+  const injected = cloudflareScript(html, closing.index, headers)
+  if (!injected) return null
+  const { start, script } = injected
   const parameters = /window\.__CF\$cv\$params=\{r:'([a-f0-9]{16})',t:'([A-Za-z0-9+/]{14}==)'\};/.exec(script)
   if (!parameters || parameters[1] !== ray) return null
   const time = Buffer.from(parameters[2], 'base64').toString('latin1')

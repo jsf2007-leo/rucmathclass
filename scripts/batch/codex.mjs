@@ -4,6 +4,8 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, wri
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+export const defaultBatchModel = 'gpt-6.3-astra'
+
 async function askCodex(model, schema, prompt) {
   const dir = mkdtempSync(join(tmpdir(), 'batch-codex-'))
   try {

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { lectureFormat, lectureRequest } from '../../worker/src/lecturePrompt.js'
 import { dayMs } from '../../worker/src/lectureStore.js'
+import { defaultBatchModel } from '../batch/codex.mjs'
 import { modelFile, saveNew } from '../batch/files.mjs'
 import { checkArticle, readBatch, readJson, readSeeds } from './files.mjs'
 import { checkPlan, planPrompt, planSchema, schedule } from './plan.mjs'
@@ -11,7 +12,7 @@ import { checkPlan, planPrompt, planSchema, schedule } from './plan.mjs'
 const usage = `node scripts/lecture-batch/run.mjs --start YYYY-MM-DD [选项]
   --days N          天数，默认 30
   --concurrency N   同时处理的篇数，默认 4
-  --model NAME      Codex 模型，默认 gpt-6.2-astra
+  --model NAME      Codex 模型，默认 ${defaultBatchModel}
   --out DIR         输出目录，默认 .cache/lecture-batch-<起始日期>
   --previous DIR    上一批稿件的目录，用于避开近期题材
   --dry-run         仅打印排期，不调用模型
@@ -91,7 +92,8 @@ async function prepareArticles(queue, plan, titles, dir, model) {
 async function main() {
   const { values } = parseArgs({ options: {
     start: { type: 'string' }, days: { type: 'string', default: '30' },
-    concurrency: { type: 'string', default: '4' }, model: { type: 'string', default: 'gpt-6.2-astra' },
+    concurrency: { type: 'string', default: '4' },
+    model: { type: 'string', default: defaultBatchModel },
     out: { type: 'string' }, previous: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
   } })
   if (values.help) return console.log(usage)
