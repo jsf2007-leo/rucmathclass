@@ -36,6 +36,10 @@ it('整批检查核对日期和渲染结果，手改公式后可重新排版', (
     const [rendered] = readBatch(dir, { refreshHtml: true })
     save(path, rendered)
     expect(readBatch(dir)).toEqual([rendered])
+    save('history.json', { ...staticHistory, retainedParoles: { [day.date]: day.parole } })
+    save(path, { ...rendered, parole: { ...day.parole, author: '另一位作者' } })
+    expect(() => readBatch(dir, { refreshHtml: true })).toThrow('不同')
+    save(path, rendered)
     save('days/副本.json', rendered)
     expect(() => readBatch(dir)).toThrow('日期')
   } finally { rmSync(dir, { recursive: true, force: true }) }

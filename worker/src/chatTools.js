@@ -27,19 +27,37 @@ function checkedDate(value) {
   return value
 }
 
-export async function runSiteTool(call, { env, today, userId, authorization, signal }) {
-  const args = JSON.parse(call.arguments)
-  const readDay = date => date >= firstLectureDate && date <= today
-    ? env.LECTURE.get('day:' + date, 'json') : null
-  async function ownRows(table, filters) {
-    const url = new URL('/rest/v1/' + table, env.SUPABASE_URL)
-    url.search = new URLSearchParams({ ...filters, user_id: 'eq.' + userId })
-    const response = await fetch(url.href, { headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: authorization },
-      signal, redirect: 'manual' })
-    if (!response.ok) throw new Error('读取记录失败')
-    return response.json()
-  }
+async function ownRows({ env, userId, authorization, signal }, table, filters) {
+  const url = new URL('/rest/v1/' + table, env.SUPABASE_URL)
+  url.search = new URLSearchParams({ ...filters, user_id: 'eq.' + userId })
+  const response = await fetch(url.href, {
+    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: authorization },
+    signal, redirect: 'manual',
+  })
+  if (!response.ok) throw new Error('读取记录失败')
+  return response.json()
+}
 
+async function readDay({ today, env }, date) {
+  if (date < firstLectureDate || date > today) return null
+  return env.LECTURE.get('day:' + date, 'json')
+}
+
+async function answerDetails(context, { day, answers }) {
+  const article = await readDay(context, day)
+  const details = Object.entries(answers).map(([index, value]) => {
+    const question = article?.questions?.[index]
+    return {
+      number: Number(index) + 1, picked: value.key ?? value,
+      question: question?.stem, options: question?.options, correct: question?.answer,
+    }
+  })
+  return { day, title: article?.title, answers: details }
+}
+
+export async function runSiteTool(call, context) {
+  const { env, today } = context
+  const args = JSON.parse(call.arguments)
   switch (call.name) {
     case 'theorem':
     case 'parole': {
@@ -56,25 +74,29 @@ export async function runSiteTool(call, { env, today, userId, authorization, sig
         .map(({ title, category, url, subject, access }) => ({ title, category, url, subject, access }))
     }
     case 'lecture':
-      return args.date ? readDay(checkedDate(args.date)) : (await lectureIndex(env.LECTURE, today)).slice(-31)
+      return args.date ? readDay(context, checkedDate(args.date)) : (await lectureIndex(env.LECTURE, today)).slice(-31)
     case 'my_answers': {
       const from = checkedDate(args.from || firstLectureDate)
       const to = checkedDate(args.to || today)
-      const rows = await ownRows('lecture_answers', { select: 'day,answers', and: '(day.gte.' + from + ',day.lte.' + to + ')',
-        order: 'day.desc', limit: '31' })
-      return Promise.all(rows.map(async ({ day, answers }) => {
-        const article = await readDay(day)
-        return { day, title: article?.title, answers: Object.entries(answers).map(([i, value]) => {
-          const question = article?.questions?.[i]
-          return { number: Number(i) + 1, picked: value.key ?? value, question: question?.stem, options: question?.options, correct: question?.answer }
-        }) }
-      }))
+      const rows = await ownRows(context, 'lecture_answers', {
+        select: 'day,answers', and: '(day.gte.' + from + ',day.lte.' + to + ')',
+        order: 'day.desc', limit: '31',
+      })
+      return Promise.all(rows.map(row => answerDetails(context, row)))
     }
-    case 'my_chats':
-      if (!args.conversation_id) return ownRows('ai_conversations', { select: 'id,title,updated_at', order: 'updated_at.desc', limit: '30' })
+    case 'my_chats': {
+      if (!args.conversation_id) {
+        return ownRows(context, 'ai_conversations', {
+          select: 'id,title,updated_at', order: 'updated_at.desc', limit: '30',
+        })
+      }
       if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(args.conversation_id)) throw new Error('无效对话')
-      return (await ownRows('ai_messages', { select: 'role,content,created_at', conversation_id: 'eq.' + args.conversation_id,
-        order: 'created_at.desc,id.desc', limit: '20' })).reverse()
+      const messages = await ownRows(context, 'ai_messages', {
+        select: 'role,content,created_at', conversation_id: 'eq.' + args.conversation_id,
+        order: 'created_at.desc,id.desc', limit: '20',
+      })
+      return messages.reverse()
+    }
     default:
       throw new Error('工具不存在')
   }

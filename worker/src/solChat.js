@@ -2,29 +2,53 @@ import { model, requestSol } from './solResponse.js'
 import { runSiteTool, siteTools } from './chatTools.js'
 import { beijingDate } from './lectureStore.js'
 
-
 function siteContext(today) {
-  return '这里是中法学院 2025 级数学班网站。今天是北京时间 ' + today + '。'
+  return '这里是中法学院 2025 级数学班网站。今天是北京时间 ' + today + '。' +
+    '如果解题需要原图，但你看不到图片，请对方重新上传，不要猜测图片内容。'
+}
+
+function citationLink(source) {
+  if (source.type !== 'url_citation' || !/^https?:\/\//i.test(source.url)) return
+  let url
+  try { url = new URL(source.url) } catch { return }
+  if (url.username || url.password) return
+  const name = typeof source.title === 'string' && source.title.trim() || url.hostname
+  const title = name.replace(/\s+/g, ' ').replace(/[\\[\]*_~$<>\x60]/g, '\\$&')
+  return { url: url.href, label: '[' + title + '](<' + url.href + '>)' }
 }
 
 function responseText(output) {
-  return output.filter(item => item.type === 'message').flatMap(item => item.content).map(part => {
-    if (part.type === 'refusal') return part.refusal
-    if (part.type !== 'output_text') return ''
-    // 链接存为 Markdown，重开历史时仍能打开引文。
-    const citations = (part.annotations || []).filter(a => a.type === 'url_citation' && /^https?:\/\//i.test(a.url))
-    return part.text + citations.map((a, i) => ' [' + (i + 1) + '](<' + a.url.replaceAll('>', '%3E') + '>)').join('')
-  }).join('\n')
+  const paragraphs = []
+  const links = new Map()
+  for (const item of output) {
+    if (item.type !== 'message') continue
+    for (const part of item.content) {
+      if (part.type === 'refusal') paragraphs.push(part.refusal)
+      if (part.type !== 'output_text') continue
+      paragraphs.push(part.text)
+      for (const source of part.annotations || []) {
+        const link = citationLink(source)
+        if (link) links.set(link.url, link.label)
+      }
+    }
+  }
+  // 公式、表格和代码块的结束行必须独占一行。历史记录也保存这份排版。
+  const body = paragraphs.join('\n').trim()
+  if (!body || !links.size) return body
+  return body + '\n\n参考资料　' + [...links.values()].join('　')
+}
+
+function modelMessage({ role, parts }) {
+  if (role === 'model') return { role: 'assistant', content: parts.map(p => p.text).join('') }
+  const content = parts.map(part => part.inlineData
+    ? { type: 'input_image', image_url: 'data:' + part.inlineData.mimeType + ';base64,' + part.inlineData.data }
+    : { type: 'input_text', text: part.text })
+  return { role: 'user', content }
 }
 
 export async function answerWithSol(contents, context, emit) {
   const { env, userId, signal } = context
-  const input = contents.map(({ role, parts }) => ({
-    role: role === 'model' ? 'assistant' : 'user',
-    content: role === 'model' ? parts.map(p => p.text).join('') : parts.map(p => p.inlineData
-      ? { type: 'input_image', image_url: 'data:' + p.inlineData.mimeType + ';base64,' + p.inlineData.data }
-      : { type: 'input_text', text: p.text }),
-  }))
+  const input = contents.map(modelMessage)
   for (let round = 0; round < 6; round++) {
     signal.throwIfAborted()
     const today = beijingDate(Date.now())
@@ -39,6 +63,7 @@ export async function answerWithSol(contents, context, emit) {
       if (!text.trim()) throw new Error('回复为空')
       return { model, text }
     }
+    context.usedSiteData = true
     if (calls.length > 8 || !tools.length) break
     emit({ reset: true })
     input.push(...output)

@@ -14,7 +14,19 @@ const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
 // 法语标点前后的空格换成不换行空格，« 和 ? 不会单独落到行首或行尾。
 const nb = (text) => text.replace(/« /g, '«\u00a0').replace(/ ([»?!:;])/g, '\u00a0$1')
 
-function Recto({ day, chosen, saveFailures, onChoose, onTurn }) {
+function moveOption(event) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
+  if (!step || event.altKey || event.metaKey || event.ctrlKey) return
+  const options = [...event.currentTarget.querySelectorAll('[role="radio"]')]
+  const current = options.indexOf(event.target)
+  if (current < 0) return
+  event.preventDefault()
+  const next = options[(current + step + options.length) % options.length]
+  next.focus()
+  next.click()
+}
+
+function Recto({ day, chosen, feedback, onChoose, onTurn }) {
   return (
     <article className="lec-sheet" lang="fr">
       <h2 className="lec-title">{nb(day.title)}</h2>
@@ -24,11 +36,14 @@ function Recto({ day, chosen, saveFailures, onChoose, onTurn }) {
         {day.questions.map((question, index) => (
           <li key={question.stem} className="lec-q">
             <p className="lec-stem">{`${index + 1}. ${nb(question.stem)}`}</p>
-            <div className="lec-options" role="radiogroup" aria-label={`第 ${index + 1} 题`}>
+            <div className="lec-options" role="radiogroup" onKeyDown={moveOption} aria-label={`第 ${index + 1} 题`}>
               {question.options.map((option) => {
                 const selected = chosen[index]?.key === option.key
                 return (
                   <button
+                    disabled={!onChoose}
+                    title={!onChoose ? '正在确认登录状态，请稍后作答。' : undefined}
+                    tabIndex={selected || (!chosen[index] && option === question.options[0]) ? 0 : -1}
                     key={option.key}
                     type="button"
                     role="radio"
@@ -43,7 +58,9 @@ function Recto({ day, chosen, saveFailures, onChoose, onTurn }) {
                 )
               })}
             </div>
-            {saveFailures?.[index] && <p className="lec-note" lang="zh-CN" role="status">本题未保存，可以再试。</p>}
+            {feedback?.[index]?.status === 'failed' && (
+              <p className="lec-note" lang="zh-CN" role="status">本题未保存，可以再试。</p>
+            )}
             {question.note ? <p className="lec-note">{question.note}</p> : null}
           </li>
         ))}
@@ -126,7 +143,11 @@ function Verso({ day, chosen, onTurn }) {
   )
 }
 
-function ReadingPaper({ day, chosen, saveFailures, onChoose }) {
+function ReadingPaper({ day, answers = {}, feedback, onChoose }) {
+  const chosen = { ...answers }
+  for (const [index, choice] of Object.entries(feedback || {})) {
+    if (choice.status === 'saving') chosen[index] = choice
+  }
   const [verso, setVerso] = useState(false)
   const [turning, setTurning] = useState(false)
   const paper = useRef(null)
@@ -149,7 +170,7 @@ function ReadingPaper({ day, chosen, saveFailures, onChoose }) {
   // 翻动时保留正在读的一面及其滚动位置。另一面刚挂载，从顶部开始。
   return <div ref={paper} className={`lec-paper${turning ? ' is-turning' : ''}${verso ? '' : ' to-recto'}`} inert={turning ? '' : undefined}>
     {(!verso || turning) && <div className="lec-scroll" data-flip-scroll="">
-      <Recto day={day} chosen={chosen} saveFailures={saveFailures} onChoose={onChoose} onTurn={turn} />
+      <Recto day={day} chosen={answers} feedback={feedback} onChoose={onChoose} onTurn={turn} />
     </div>}
     {(verso || turning) && <div className="lec-scroll lec-paper-back" data-flip-scroll="">
       <Verso day={day} chosen={chosen} onTurn={turn} />
@@ -180,6 +201,7 @@ function Archive({ days, indexFailed, retryIndex, onOpen, onPrefetch, onHome, sc
             <button type="button" className="text-action" onClick={retryIndex}>重试</button>
           </p>
         </div>}
+        {!indexFailed && days?.length === 0 && <p className="lec-empty" role="status">还没有文章。</p>}
         {days && <ol className="lec-archive">
           {[...(days || [])].reverse().map((day) => (
             <li key={day.date}>
@@ -196,7 +218,7 @@ function Archive({ days, indexFailed, retryIndex, onOpen, onPrefetch, onHome, sc
 }
 
 // 阅读：一天一页，左右翻到相邻的日子，地址随当前这一天更新。
-function Reader({ days, articles, date, failed, onRetry, answers, saveFailures, onChoose }) {
+function Reader({ days, articles, date, failed, onRetry, answers, feedback, onChoose }) {
   const navigate = useNavigate()
   const location = useLocation()
   // 只在打开时定位；之后左右翻只改地址，不重建页面栈。
@@ -229,7 +251,6 @@ function Reader({ days, articles, date, failed, onRetry, answers, saveFailures, 
       <div className={`lec-stack${ready ? '' : ' is-waiting'}`} inert={ready ? undefined : ''}>
         {days.map((entry, index) => {
           const day = articles[entry.date]
-          const chosen = answers[entry.date] || {}
           return (
             <section
               key={entry.date}
@@ -238,7 +259,12 @@ function Reader({ days, articles, date, failed, onRetry, answers, saveFailures, 
               style={{ zIndex: 10 + index, transform: index <= initial ? 'none' : 'translateX(105%) rotate(2.2deg)' }}
               aria-label={entry.title}
             >
-              {day ? <ReadingPaper day={day} chosen={chosen} saveFailures={saveFailures[day.date]} onChoose={(i, key) => onChoose(day.date, i, key)} /> :
+              {day ? <ReadingPaper
+                day={day}
+                answers={answers[day.date]}
+                feedback={feedback[day.date]}
+                onChoose={onChoose && ((i, key) => onChoose(day.date, i, key))}
+              /> :
                 entry.date === date && ready && <div className="lec-load" role="status">
                   <button type="button" className="text-action" onClick={onRetry}>重试</button>
                 </div>}
@@ -257,7 +283,7 @@ export default function Lecture({ account }) {
   const { days, articles, failed, prefetch, retry, indexFailed, retryIndex } = useLectureLibrary(date)
   const availableDate = days?.some((day) => day.date === date) ? date : null
   const answers = useSyncExternalStore(account.subscribe, account.getSnapshot)
-  const saveFailures = useSyncExternalStore(account.subscribe, account.getSaveFailures)
+  const feedback = useSyncExternalStore(account.subscribe, account.getFeedback)
   useEffect(() => {
     account.view(availableDate)
     return () => { account.view(null) }
@@ -274,5 +300,8 @@ export default function Lecture({ account }) {
     }} />
   }
   if (!availableDate) return <Navigate to="/lecture" replace />
-  return <Reader days={days} articles={articles} date={date} failed={failed} onRetry={retry} answers={answers} saveFailures={saveFailures} onChoose={account.choose} />
+  return <Reader
+    days={days} articles={articles} date={date} failed={failed} onRetry={retry}
+    answers={answers} feedback={feedback} onChoose={account.userId === undefined ? null : account.choose}
+  />
 }

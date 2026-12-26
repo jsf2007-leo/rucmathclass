@@ -200,9 +200,13 @@ export function createLocalFixture(fault = {}) {
           .sort((a, b) => {
             const dateOrder = order.startsWith('created_at.') ? a.created_at.localeCompare(b.created_at) : 0
             return direction * (dateOrder || a.id - b.id)
-          }).slice(0, Number(url.searchParams.get('limit')) || 200)
+          })
+        const total = history.length
+        history = history.slice(0, Number(url.searchParams.get('limit')) || 200)
         if (url.searchParams.get('select') === 'id') history = history.map(({ id }) => ({ id }))
-        return response(headers.accept?.includes('vnd.pgrst.object') ? history[0] || null : history)
+        const result = response(headers.accept?.includes('vnd.pgrst.object') ? history[0] || null : history)
+        const range = history.length ? '0-' + (history.length - 1) : '*'
+        return { ...result, headers: { 'Content-Range': range + '/' + total } }
       }
       return failure(`本地演示没有这个接口：${path}`, 404)
     },

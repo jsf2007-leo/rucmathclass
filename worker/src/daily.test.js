@@ -9,7 +9,10 @@ const midnight = Date.parse(date + 'T00:00:00+08:00')
 const stored = { ...staticDaily(date), theorem: { ...staticDaily(date).theorem, title: '闰日定理稿' }, parole: { text: 'Un jour de plus.', note: '多出的一天。', author: 'Parole du jour', src: '原创' } }
 const env = { LECTURE: { get: vi.fn() } }
 const request = (path, init) => worker.fetch(new Request('https://rucmathclass.com/api/daily/' + path, init), env)
-afterEach(() => { vi.useRealTimers(); vi.resetAllMocks() })
+afterEach(() => {
+  vi.useRealTimers()
+  env.LECTURE = { get: vi.fn() }
+})
 
 it('北京时间闰日零点才开放当天稿件，提前写入也读不到', async () => {
   vi.useFakeTimers().setSystemTime(midnight - 1)
@@ -22,6 +25,11 @@ it('北京时间闰日零点才开放当天稿件，提前写入也读不到', a
   expect(await (await request(date)).json()).toEqual(stored)
   expect(env.LECTURE.get).toHaveBeenCalledWith('daily:' + date, 'json')
   expect(await getDailyContent(env)).toEqual(stored)
+  const offline = new Error('unavailable')
+  env.LECTURE.get.mockRejectedValueOnce(offline).mockResolvedValueOnce(null).mockRejectedValueOnce(offline)
+  expect(await getDailyContent(env)).toEqual(stored)
+  expect(await getDailyContent(env)).toEqual(staticDaily(date))
+  expect(await getDailyContent(env)).toEqual(staticDaily(date))
 })
 
 it('匿名与带账号请求取得相同的 Parole，沿用现有 CORS', async () => {

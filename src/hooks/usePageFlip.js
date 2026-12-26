@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPageFlipRenderer } from '../lib/pageFlipRenderer'
 
-// 首页与内页共用翻页参数。
-// 页面栈:绝对定位互叠,zIndex = 10 + i;已到页 translate(0),未到页停在各自入场侧。
-// 交互:← → 键、滚轮(|deltaY|>24 防抖 950ms)、触摸横滑 >56px。
-// 页内滚动优先:当前页内 [data-flip-scroll] 未滚到边缘时,滚轮不翻页。
-// prefers-reduced-motion:直接切换到目标页。
+// 长公式自己处理横向滚动。手指即使划出公式，也要等抬起后再识别翻页。
+function scrollsHorizontally(target) {
+  const area = target?.closest?.('[data-horizontal-scroll]')
+  if (!area) return false
+  // KaTeX 把长公式的滚动条放在内层，外框宽度始终不变。
+  const formula = area.querySelector('.katex-display')
+  return area.scrollWidth > area.clientWidth + 1 ||
+    Boolean(formula && formula.scrollWidth > formula.clientWidth + 1)
+}
 
 export function usePageFlip({ count, sides = [], durationMs = 900, enabled = true, initialPage = 0, wheel = true, onPageChange }) {
   const [page, setPage] = useState(initialPage)
@@ -57,12 +61,16 @@ export function usePageFlip({ count, sides = [], durationMs = 900, enabled = tru
     const onWheel = (e) => {
       if (!enabledRef.current || !wheelRef.current) return
       const now = Date.now()
-      // 翻页在飞:静默吞掉触控板惯性尾,不累积(否则松手后连翻)。
+      // 忽略翻页后触控板的惯性，避免松手后又翻一页。
       if (now < wheelLockRef.current) { wheelAccRef.current = 0; return }
-      // 触控板横扫是翻页的自然手势:取主导轴(|dX| vs |dY|)。
+      // 触控板斜着滑动时，按移动距离更长的方向处理。
       const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY)
+      if (horizontal && scrollsHorizontally(e.target)) {
+        wheelAccRef.current = 0
+        return
+      }
       const raw = horizontal ? e.deltaX : e.deltaY
-      // 纵向滚动仍尊重页内滚动优先:滚到边缘才参与翻页。
+      // 上下滚动先读完本页，到了边缘再翻页。
       if (!horizontal) {
         const el = pagesRef.current[pageStateRef.current]
         const scroller = el?.querySelector('[data-flip-scroll]')
@@ -72,7 +80,7 @@ export function usePageFlip({ count, sides = [], durationMs = 900, enabled = tru
           if ((raw > 0 && !atBottom) || (raw < 0 && !atTop)) return
         }
       }
-      // 200ms 窗口内累积微小 delta:轻扫灵敏,漂移不误触。
+      // 短时间内的小幅滚动合起来判断，忽略轻微抖动。
       if (now - wheelAtRef.current > 200) wheelAccRef.current = 0
       wheelAtRef.current = now
       wheelAccRef.current += raw
@@ -83,7 +91,7 @@ export function usePageFlip({ count, sides = [], durationMs = 900, enabled = tru
       goTo(pageStateRef.current + dir)
     }
     const onTouchStart = (e) => {
-      touchRef.current = enabledRef.current && e.touches.length === 1
+      touchRef.current = enabledRef.current && e.touches.length === 1 && !scrollsHorizontally(e.target)
         ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null
     }
     const onTouchEnd = (e) => {
@@ -119,7 +127,7 @@ export function usePageFlip({ count, sides = [], durationMs = 900, enabled = tru
   const next = useCallback(() => goTo(pageStateRef.current + 1), [goTo])
   const prev = useCallback(() => goTo(pageStateRef.current - 1), [goTo])
 
-  // 无动画直跳:页面栈成员数变化(如登录后插入一页)时校正当前页,不演翻页。
+  // 登录后页数会变，直接校正当前位置，避免多翻一页。
   const jumpTo = useCallback((idx) => {
     const max = count - 1
     const target = Math.max(0, Math.min(max, idx))

@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef } from 'react'
 
+function recordHeights(form, before) {
+  before.current = [...form.current.querySelectorAll('.login-fields')]
+    .map(group => group.getBoundingClientRect().height)
+}
+
 // 保留点击时各组的实际高度，连续切换时也从眼前的位置接着走。
 export function useLoginFieldMotion(mode) {
   const form = useRef(null)
   const before = useRef(null)
-  function measure() {
-    before.current = [...form.current.querySelectorAll('.login-fields')]
-      .map(group => group.getBoundingClientRect().height)
-  }
 
   useLayoutEffect(() => {
     const heights = before.current
@@ -40,5 +41,5 @@ export function useLoginFieldMotion(mode) {
       media.removeEventListener('change', stop)
     }
   }, [mode])
-  return { form, measure }
+  return { form, measure: () => recordHeights(form, before) }
 }

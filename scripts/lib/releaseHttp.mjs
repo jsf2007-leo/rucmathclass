@@ -31,33 +31,39 @@ function withoutKnownCloudflareScript(bytes, headers) {
   return Buffer.from(html.slice(0, start) + html.slice(closing.index), 'latin1')
 }
 
+async function readSiteFile(fetchImpl, path) {
+  const url = new URL(path, SITE)
+  if (url.origin !== SITE) throw new Error('验收只允许访问班级站。')
+  const response = await fetchImpl(url, {
+    redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'Cache-Control': 'no-cache' },
+  })
+  if (response.status !== 200) throw new Error(`线上验收失败：${path} 返回 ${response.status}。`)
+  return { bytes: Buffer.from(await response.arrayBuffer()), headers: response.headers }
+}
+
+async function verifyFile(fetchImpl, build, path) {
+  const { bytes, headers } = await readSiteFile(fetchImpl, path === 'index.html' ? '/' : '/' + path)
+  const receivedHash = hash(bytes)
+  if (receivedHash === build.files[path]) return { path, status: 200, check: 'exact', receivedHash }
+  const original = path === 'index.html' && withoutKnownCloudflareScript(bytes, headers)
+  if (!original || hash(original) !== build.files[path]) throw new Error(`线上验收失败：${path} 与本次构建不同。`)
+  return { path, status: 200, check: 'known-cloudflare-jsd', receivedHash, originalHash: hash(original) }
+}
+
 export function createReleaseHttp(fetchImpl = fetch) {
-  async function read(path) {
-    const url = new URL(path, SITE)
-    if (url.origin !== SITE) throw new Error('验收只允许访问班级站。')
-    const response = await fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'Cache-Control': 'no-cache' } })
-    if (response.status !== 200) throw new Error(`线上验收失败：${path} 返回 ${response.status}。`)
-    return { bytes: Buffer.from(await response.arrayBuffer()), headers: response.headers }
-  }
   return {
     async before() {
-      const { bytes } = await read('/health.json')
+      const { bytes } = await readSiteFile(fetchImpl, '/health.json')
       const health = JSON.parse(bytes.toString())
       if (health.app !== 'MathClassWebsite' || !Number.isFinite(Date.parse(health.buildTime))) throw new Error('线上版本文件 health.json 无效，已停止发布。')
       return { app: health.app, buildTime: health.buildTime, sourceDigest: health.sourceDigest || null }
     },
     async verify(build) {
-      const paths = Object.keys(build.files).filter((path) => path === 'index.html' || path === 'health.json' || /\.(js|css|webp|png|jpe?g|gif|svg|ico|avif|woff2?|ttf|otf|eot)$/i.test(path))
+      const paths = Object.keys(build.files).filter(path =>
+        path === 'index.html' || path === 'health.json' || /\.(js|css|webp|png|jpe?g|gif|svg|ico|avif|woff2?|ttf|otf|eot)$/i.test(path))
       const results = []
       for (let i = 0; i < paths.length; i += 4) {
-        const batch = await Promise.all(paths.slice(i, i + 4).map(async (path) => {
-          const { bytes, headers } = await read(path === 'index.html' ? '/' : '/' + path)
-          const receivedHash = hash(bytes)
-          if (receivedHash === build.files[path]) return { path, status: 200, check: 'exact', receivedHash }
-          const original = path === 'index.html' && withoutKnownCloudflareScript(bytes, headers)
-          if (!original || hash(original) !== build.files[path]) throw new Error(`线上验收失败：${path} 与本次构建不同。`)
-          return { path, status: 200, check: 'known-cloudflare-jsd', receivedHash, originalHash: hash(original) }
-        }))
+        const batch = await Promise.all(paths.slice(i, i + 4).map(path => verifyFile(fetchImpl, build, path)))
         results.push(...batch)
       }
       return { app: build.health.app, buildTime: build.health.buildTime, sourceDigest: build.health.sourceDigest, files: results }

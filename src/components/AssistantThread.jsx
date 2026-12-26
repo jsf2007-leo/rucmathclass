@@ -1,48 +1,20 @@
 import { focusOnPaper } from '../lib/paperFonts'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useQuestionImage } from '../hooks/useQuestionImage'
 import { loadAssistantReply } from '../routes/pageLoaders'
 
 const AssistantReply = lazy(loadAssistantReply)
 
-// 选图后在浏览器里压缩:缩到最长边 1536、转 JPEG q0.85——既省 token 又统一格式。
-// 返回 { mimeType, data(纯 base64), preview(data URL 用于缩略图) }。
-async function compressImage(file) {
-  const dataUrl = await new Promise((res, rej) => {
-    const fr = new FileReader()
-    fr.onload = () => res(fr.result)
-    fr.onerror = rej
-    fr.readAsDataURL(file)
-  })
-  const img = await new Promise((res, rej) => {
-    const im = new Image()
-    im.onload = () => res(im)
-    im.onerror = rej
-    im.src = dataUrl
-  })
-  const maxDim = 1536
-  const scale = Math.min(1, maxDim / Math.max(img.width, img.height))
-  const w = Math.max(1, Math.round(img.width * scale))
-  const h = Math.max(1, Math.round(img.height * scale))
-  const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
-  canvas.getContext('2d').drawImage(img, 0, 0, w, h)
-  const out = canvas.toDataURL('image/jpeg', 0.85)
-  return { mimeType: 'image/jpeg', data: out.split(',')[1], preview: out }
-}
-
 export default function AssistantThread({ conversation, onStart, rise }) {
-  const [input, setInput] = useState('')
-  const { messages, ready, busy, loading, partial, error: conversationError, notice } =
+  const { input, messages, ready, busy, loading, partial, error: conversationError, notice } =
     useSyncExternalStore(conversation.subscribe, conversation.getSnapshot)
   useEffect(() => { conversation.initialize() }, [conversation])
   const [error, setError] = useState('')
-  const [image, setImage] = useState(null) // { mimeType, data, preview }
+  const { reading, image, pick, remove, restore } = useQuestionImage(setError)
   const pageRef = useRef(null)
   const scrollRef = useRef(null)
   const inputRef = useRef(null)
   const fileRef = useRef(null)
-  const imageGeneration = useRef(0)
 
   useLayoutEffect(() => {
     const page = pageRef.current?.closest('main')
@@ -87,7 +59,7 @@ export default function AssistantThread({ conversation, onStart, rise }) {
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false; imageGeneration.current += 1 }
+    return () => { mounted.current = false }
   }, [])
   useEffect(() => {
     if (sendingHere.current && followReply.current) {
@@ -98,48 +70,22 @@ export default function AssistantThread({ conversation, onStart, rise }) {
   }, [messages, partial, loading, ready, rise])
 
   const send = async (text) => {
-    if (busy || (!text.trim() && !image)) return
+    if (busy || reading || (!text.trim() && !image)) return
     sendingHere.current = true
     followReply.current = true
-    imageGeneration.current += 1
     setError('')
     const sentImage = image
     const sent = conversation.send(text, sentImage)
     onStart?.()
-    // 问题已显示在对话里，输入框立即清空；发送失败时把原文和图片放回去。
-    setInput('')
-    setImage(null)
+    remove()
     const ok = await sent
     if (!mounted.current) return
     if (ok) {
       focusOnPaper(inputRef.current)
     } else {
-      setInput((current) => current || text)
-      setImage((current) => current || sentImage)
+      restore((current) => current || sentImage)
     }
   }
-
-  const onPickImage = useCallback(async (event) => {
-    const generation = ++imageGeneration.current
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-    if (!file.type.startsWith('image/')) {
-      setError('只支持图片文件。')
-      return
-    }
-    if (file.size > 12 * 1024 * 1024) {
-      setError('图片过大。请选择不超过 12 MB 的图片。')
-      return
-    }
-    try {
-      setError('')
-      const compressed = await compressImage(file)
-      if (generation === imageGeneration.current) setImage(compressed)
-    } catch {
-      if (generation === imageGeneration.current) setError('图片处理失败，换一张试试。')
-    }
-  }, [])
 
   let figureCounter = 0
   return (
@@ -191,12 +137,13 @@ export default function AssistantThread({ conversation, onStart, rise }) {
             <figcaption>待发送</figcaption>
             <img src={image.preview} alt="待发送的图片" />
           </figure>
-          <button type="button" className="cor-attach-remove" onClick={() => setImage(null)} disabled={busy} aria-label="移除图片">×</button>
+          <button type="button" className="cor-attach-remove" onClick={remove} disabled={busy} aria-label="移除图片">×</button>
         </div>
       ) : null}
 
       <form
         className="cor-composer"
+        aria-busy={reading}
         onSubmit={(e) => {
           e.preventDefault()
           send(input)
@@ -215,12 +162,12 @@ export default function AssistantThread({ conversation, onStart, rise }) {
             <path d="M17.3 9.4c.1.9-.6 1.6-1.4 1.6-.8.1-1.5-.6-1.5-1.4 0-.9.6-1.5 1.4-1.6.8 0 1.5.6 1.5 1.4z" />
           </svg>
         </button>
-        <input ref={fileRef} type="file" accept="image/*" onChange={onPickImage} hidden />
+        <input ref={fileRef} type="file" accept="image/*" onChange={pick} hidden />
         <textarea
           ref={inputRef}
           className="cor-input"
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => conversation.setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault()
@@ -231,7 +178,7 @@ export default function AssistantThread({ conversation, onStart, rise }) {
           disabled={busy}
           aria-label="向 AI 助手提问"
         />
-        <button type="submit" className="cor-envoyer" aria-label="发送" disabled={busy || (!input.trim() && !image)}>
+        <button type="submit" className="cor-envoyer" aria-label="发送" disabled={busy || reading || (!input.trim() && !image)}>
           <svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
             <path d="M3.6 12.1c6.3-2.6 12.6-5.4 18.8-7.9-1.6 6.1-3.5 12.2-5.3 18.2-1.9-2.2-3.7-4.4-5.5-6.7-2.7-1.2-5.4-2.4-8-3.6z" />
             <path d="M22.3 4.3c-3.6 3.9-7.1 7.7-10.7 11.4" />

@@ -43,7 +43,7 @@ it('passes tool outputs and encrypted reasoning back to Responses, returning fin
     ]))))
   const emit = vi.fn()
   const result = await answerWithSol(contents, context(env), emit)
-  expect(result.text).toContain('[1](<https://example.org/article>)')
+  expect(result.text).toBe('回答\n\n参考资料　[资料](<https://example.org/article>)')
   const payloads = fetch.mock.calls.map(([, opts]) => JSON.parse(opts.body))
   expect(payloads[0]).toMatchObject({ model: 'gpt-6.2-sol', store: false, max_tool_calls: 1, stream: true })
   expect(payloads[0].tools).toContainEqual(expect.objectContaining({ type: 'web_search' }))
@@ -150,4 +150,23 @@ it.each(['read', 'reserve'])('releases unused quota when cancelled during the KV
     expect(settle[0]).toBe(reserve[0].replace(/:reserve$/, ':settle'))
     expect(settle[2].metadata).toMatchObject({ searches: 0, costMicros: 0 })
   }
+})
+
+it('查过站内资料后中断，不让没有看到资料的模型接着猜', async () => {
+  const { env } = environment()
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(stream(final([call])))
+    .mockResolvedValueOnce(new Response('', { status: 503 })))
+  const request = new Request('https://example.invalid/api/chat', { method: 'POST', body: JSON.stringify(body) })
+  const response = await handleChat(request, env, '', userId)
+  expect(response.status).toBe(424)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('结算写入失败仍交付完整回答，不重复请求', async () => {
+  const { env } = environment()
+  env.LECTURE.put.mockResolvedValueOnce().mockRejectedValueOnce(new Error('offline'))
+  vi.stubGlobal('fetch', vi.fn(async () => stream(final([textItem]))))
+  const result = await answerWithSol(contents, context(env), vi.fn())
+  expect(result.text).toBe('回答')
+  expect(fetch).toHaveBeenCalledOnce()
 })

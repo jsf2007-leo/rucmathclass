@@ -9,15 +9,20 @@ const element = () => {
   const items = [{ style: {} }]
   return { style: {}, items, querySelectorAll: () => items }
 }
+
+function setup() {
+  const pages = [element(), element()]
+  const renderer = createPageFlipRenderer({ clock, reducedMotion: () => false })
+  const apply = (cur, extra = {}) => renderer.apply({
+    pages, cur, sides: ['none', 'right'], durationMs: 900, enabled: true, instant: false, ...extra,
+  })
+  apply(0, { instant: true })
+  return { pages, renderer, apply }
+}
+
 describe('page stack animation', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
-  function setup() {
-    const pages = [element(), element()], renderer = createPageFlipRenderer({ clock, reducedMotion: () => false })
-    const apply = (cur, extra = {}) => renderer.apply({ pages, cur, sides: ['none', 'right'], durationMs: 900, enabled: true, instant: false, ...extra })
-    apply(0, { instant: true })
-    return { pages, renderer, apply }
-  }
   it('keeps the pending entrance when data or interaction lock updates on the same page', () => {
     const h = setup()
     h.apply(1)

@@ -89,6 +89,7 @@ export function readBatch(dir, { refreshHtml = false } = {}) {
   if (files.join() !== expected.map((date) => date + '.json').join()) throw new Error('days/ 的日期与排期不符。')
   return plan.days.map((slot) => {
     const day = readJson(join(dir, 'days', slot.date + '.json'))
+    if (history.retainedParoles) checkRetainedParole(day, history.retainedParoles[slot.date])
     const rendered = renderDay(day, slot, history)
     if (!refreshHtml && day.theorem.displayHtml !== rendered.theorem.displayHtml) throw new Error(slot.date + ' 的公式 HTML 与原式不符。')
     history.titles.push(day.theorem.title)

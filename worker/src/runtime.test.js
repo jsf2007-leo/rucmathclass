@@ -6,7 +6,8 @@ import { staticResourceCatalog } from '../../src/data/resourceCatalog.js'
 import { resourcesCron } from './resourceUpdate.js'
 import { lectureSamples } from '../../src/data/lectureSamples.js'
 import { lectureAssignment } from './lecturePrompt.js'
-import { lectureSummary } from './lectureStore.js'
+import { monthlyBudget } from './chatUsage.js'
+import { beijingDate, lectureSummary } from './lectureStore.js'
 
 const compatibilityDate = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8')
   .match(/^compatibility_date = "([^"]+)"/m)[1]
@@ -112,13 +113,18 @@ it('runs the cron against local KV and serves only public metadata through the W
   expect((await runtime.dispatchFetch('https://rucmathclass.com/api/lecture/pending:' + date)).status).toBe(404)
 })
 
-it('streams the Gemini fallback through workerd when the budget service is unavailable', async () => {
+it('用完月度预算后不再预留用量，备用回答跳过开头的空白', async () => {
+  const kv = await runtime.getKVNamespace('LECTURE')
+  const day = beijingDate(Date.now())
+  const key = 'usage:' + day.slice(0, 7) + ':fixture:settle'
+  await kv.put(key, '{}', { metadata: { day, userId: user.id, costMicros: monthlyBudget, searches: 0 } })
   authRequest().reply(200, user)
   const gemini = upstream.get('https://generativelanguage.googleapis.com')
   gemini.intercept({ method: 'GET', path: '/v1beta/models?pageSize=1000' }).reply(200, {
     models: [{ name: 'models/gemini-fixture-flash', supportedGenerationMethods: ['generateContent'] }],
   })
   const events = [
+    { candidates: [{ content: { parts: [{ text: ' ' }] } }] },
     { candidates: [{ content: { parts: [{ text: '第一步' }] } }] },
     { candidates: [{ content: { parts: [{ text: '。' }] }, finishReason: 'STOP' }] },
   ]
@@ -132,14 +138,15 @@ it('streams the Gemini fallback through workerd when the budget service is unava
   expect((await response.text()).trim().split('\n').map(line => JSON.parse(line))).toEqual([
     { reset: true }, { delta: '第一步' }, { delta: '。' }, { done: true, text: '第一步。' },
   ])
+  expect((await kv.list({ prefix: 'usage:' })).keys.map(item => item.name)).toEqual([key])
   upstream.assertNoPendingInterceptors()
 })
 
 it('runs the weekly cron in workerd, verifies the seed, saves a backup and exposes only the public items', async () => {
   const route = 'https://rucmathclass.com/api/resources'
   expect(await (await runtime.dispatchFetch(route)).json()).toEqual(staticResourceCatalog)
-  for (const item of staticResourceCatalog) {
-    const url = new URL(item.url)
+  for (const link of staticResourceCatalog.flatMap(book => [book.url, book.textbookUrl].filter(Boolean))) {
+    const url = new URL(link)
     upstream.get(url.origin).intercept({ path: url.pathname + url.search, method: 'GET' })
       .reply(200, '<html><title>课程讲义</title></html>', { headers: { 'content-type': 'text/html' } })
   }

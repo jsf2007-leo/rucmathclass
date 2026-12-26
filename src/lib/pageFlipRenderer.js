@@ -16,13 +16,31 @@ const SHADOW = {
 
 export const FLIP_EASE = 'cubic-bezier(0.72, 0, 0.22, 1)'
 
-export function createPageFlipRenderer({ clock, reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches } = {}) {
+function prefersReducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function showItems(el, animate, tasks) {
+  el.querySelectorAll('[data-animate]').forEach((item, index) => {
+    item.style.animation = 'none'
+    item.style.opacity = animate ? '0' : '1'
+    // 轮到这一行淡入以前，链接不能响应点击或键盘焦点。
+    item.style.visibility = animate ? 'hidden' : ''
+    if (!animate) return
+    tasks.frame(() => {
+      const delay = 0.35 + index * 0.12
+      item.style.animation = 'magFadeIn 0.7s ' + delay + 's cubic-bezier(0.22, 1, 0.36, 1) both'
+    })
+  })
+}
+
+export function createPageFlipRenderer({ clock, reducedMotion = prefersReducedMotion } = {}) {
   const tasks = createAnimationTasks(clock)
-  let appliedPage = -1, appliedElement = null
-  function apply({ pages, cur, sides, durationMs, instant, enabled }) {
+  let appliedPage = -1
+  let appliedElement = null
+  const apply = ({ pages, cur, sides, durationMs, instant, enabled }) => {
     const reduced = reducedMotion()
-    // A removed shelf may move another DOM page into the same index. Its
-    // previously hidden contents still need an entrance even without a new index.
+    // 书架调整后，同一页码可能已经对应另一个页面。
     const changed = appliedPage !== cur || appliedElement !== pages[cur]
     if (changed) tasks.cancel()
     appliedPage = cur
@@ -34,9 +52,7 @@ export function createPageFlipRenderer({ clock, reducedMotion = () => window.mat
       el.style.pointerEvents = i === cur && enabled ? 'auto' : 'none'
       el.inert = i !== cur || !enabled
       el.style.transformOrigin = '50% 100%'
-      // 性能:非当前页在翻页完成后移出合成器(visibility:hidden)——
-      // 封面 60 张 multiply 图层与各停靠页不再常驻参与合成;
-      // 翻页进行中所有页保持可见(入场页要看得到,回翻要露出底页)。
+      // 翻页时保留底页，结束后隐藏其余页面，避免一直绘制封面肖像。
       if (i === cur) {
         el.style.visibility = 'visible'
       } else if (instant || reduced || !changed) {
@@ -45,7 +61,7 @@ export function createPageFlipRenderer({ clock, reducedMotion = () => window.mat
         el.style.visibility = 'visible'
         tasks.timeout(() => { el.style.visibility = 'hidden' }, durationMs + 60)
       }
-      // 停靠在场外的页不带投影——多页叠停时投影会在页缘穿帮。
+      // 屏幕外的书页不留投影，免得多重阴影叠在页边。
       el.style.boxShadow = i <= cur ? (SHADOW[side] || SHADOW.none) : 'none'
       if (reduced) {
         el.style.transition = 'none'
@@ -58,28 +74,13 @@ export function createPageFlipRenderer({ clock, reducedMotion = () => window.mat
           ? 'translate(0, 0) rotate(0deg)'
           : PARKED[side] || PARKED.right
       }
-      // 进场编排:刚成为当前页的内容逐件错开淡入(0.7s,起点 0.35s,步进 0.12s)。
-      const items = el.querySelectorAll('[data-animate]')
       if (i === cur) {
-        if (!changed) return // 页码没变的重跑:别打断正在播/已播完的进场
-        if (instant || reduced) {
-          items.forEach((it) => {
-            it.style.animation = 'none'
-            it.style.opacity = '1'
-          })
-        } else {
-          items.forEach((it, k) => {
-            it.style.animation = 'none'
-            it.style.opacity = '0'
-            tasks.frame(() => {
-              it.style.animation = `magFadeIn 0.7s ${0.35 + k * 0.12}s cubic-bezier(0.22, 1, 0.36, 1) both`
-            })
-          })
-        }
+        if (changed) showItems(el, !instant && !reduced, tasks)
       } else {
-        items.forEach((it) => {
-          it.style.animation = 'none'
-          it.style.opacity = i < cur ? '1' : '0'
+        el.querySelectorAll('[data-animate]').forEach(item => {
+          item.style.animation = 'none'
+          item.style.visibility = ''
+          item.style.opacity = i < cur ? '1' : '0'
         })
       }
     })

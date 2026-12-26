@@ -26,7 +26,7 @@ cp -R ../../../node_modules ./node_modules &&
 | 书目 | [resourceCatalog.js](../src/data/resourceCatalog.js) | 六架初版，也是 Worker 与页面的静态后备 |
 | 封面肖像 | [portraits.json](../src/data/portraits.json)、`public/portraits/` | 平时离线检查。运行 `npm run portraits:fetch` 才联网补图。补图会转为 WebP，并去掉色彩配置等附加数据。 |
 
-`npm run dev` 和 `npm run demo` 的阅读接口都使用三篇样稿。
+`npm run dev` 和 `npm run demo` 都通过[本机演示程序](../scripts/lib/localFixture.mjs)读取样稿。演示日期固定，目录只列当日以前和当天的文章。
 
 旧背词的导入脚本和词库原样保存在[归档目录](archive/vocabulary/)。
 
@@ -60,11 +60,21 @@ node scripts/lecture-batch/run.mjs --start 2027-01-01 --days 31 \
 node scripts/lecture-batch/check.mjs "$batch"
 ```
 
-取得作者对该批次的明确授权后，运行以下命令写入线上 KV。脚本只写本批日期的正文和索引信息。已有同日期稿件会被覆盖。本地 KV 使用 `--local`。
+以下命令只比较这一批和本机保存的文章。重复标题会提醒核对。重发同一天的阅读时，题号、题干、选项和标准答案必须仍能对应。空格和句末标点的勘误可以通过。已有作答需要改判时，另行确认处理办法。
 
 ```bash
-node scripts/seed-lecture.mjs --remote --batch "$batch"
+node scripts/seed-lecture.mjs --local --batch "$batch"
 ```
+
+阅读和定理的写入方式相同。省略 `--publish` 时只核对。加上它才写入有变化的日期，并逐篇读回正文。`--local` 只操作本机。改为 `--remote` 会连接线上，须先核对目标和授权。线上写入前保留对应日期的原稿，取得作者对本批次的明确授权。不要和自动补稿同时写同一天。传输中断后先去掉 `--publish` 重新比对，避免重复写入。
+
+```bash
+# 获准后先核对，再单独执行写入
+node scripts/seed-lecture.mjs --remote --batch "$batch"
+node scripts/seed-lecture.mjs --remote --batch "$batch" --publish
+```
+
+只想演练时，`node scripts/seed-lecture.mjs --local --samples` 使用随站样稿。这个选项不允许写入线上。
 
 ### 定理和 Parole 每月写稿
 
@@ -78,7 +88,7 @@ node scripts/daily-batch/run.mjs --start 2026-12-01 --days 31
 
 作者于 2026-11-22 确认每日定理采用数学专业本科难度。分析与微分方程、代数、几何与拓扑、概率与统计各占相近篇幅，另选少量量化与 AI 相关数学。
 
-只重写定理时，加 `--keep-parole-from 原批次目录 --out 新批次目录`。原批次须含所选日期的完整定稿。排期时避开原批次的全部定理。写稿和独立审稿只处理定理，定稿时按日期复制并核对整条 Parole。
+只重写定理时，加 `--keep-parole-from 原批次目录 --out 新批次目录`。原批次须含所选日期的完整定稿。排期时避开原批次的全部定理。写稿和独立审稿只处理定理，定稿时按日期复制整条 Parole。新批次会把原文、译文、署名和出处保存在 `history.json`。整批检查、重新排版和写入时都要与原件核对。旧批次没有这份记录时，需对照原稿。
 
 | 文件 | 核对内容 |
 | --- | --- |
@@ -95,13 +105,13 @@ node scripts/daily-batch/check.mjs "$batch"
 node scripts/seed-daily.mjs --local --batch "$batch"
 ```
 
-取得作者对该批稿件的明确授权后，运行 `node scripts/seed-daily.mjs --remote --batch "$batch"`。写入前会再检查整批。每个日期写入现有 `LECTURE` 的一个 `daily:日期` 键，同日旧稿会被覆盖。提前写好的稿件在北京时间当天零点开放。
+把上面的 `--local` 改为 `--remote` 可以核对线上差异。取得作者对该批稿件的明确授权后，运行 `node scripts/seed-daily.mjs --remote --batch "$batch" --publish`。写入前会再检查整批。每个日期写入现有 `LECTURE` 的一个 `daily:日期` 键，同日旧稿会被覆盖。提前写好的稿件在北京时间当天零点开放。
 
 ## 检查的用途和限制
 
 提交前的检查命令在 [CLAUDE.md](../CLAUDE.md)。本地检查使用假账号、假接口和独立的测试数据库，不能证明真实邮件、账号或 AI 正常。Worker 测试使用 Cloudflare 的运行引擎，避免只在 Node 中通过、上线后却报错。
 
-浏览器检查和截图必须来自实际页面。修改共享样式后，还要查看受影响页面。首次截图前运行 `npx playwright install chromium`。截图和失败轨迹放在 `output/playwright/`。Safari、真实手机和跨设备流程的未验事项见 [剩余问题](remaining-work.md)。
+浏览器检查和截图必须来自实际页面。修改共享样式后，还要查看受影响页面。首次运行完整浏览器检查前执行 `npx playwright install chromium webkit`。截图和失败轨迹放在 `output/playwright/`。Safari、真实手机和跨设备流程的未验事项见 [剩余问题](remaining-work.md)。
 
 CI（GitHub 上的自动检查）的触发条件见 [ci.yml](../.github/workflows/ci.yml)。以开发分支为目标的 PR 不会触发当前流程；改为合入主分支后，要重新核对检查结果。
 
@@ -127,9 +137,11 @@ CI（GitHub 上的自动检查）的触发条件见 [ci.yml](../.github/workflow
 
 生产发布预检使用前端的账号配置判断。上传前，脚本通过 SSH 读取目标目录的 `health.json`，确认应用标记为 `MathClassWebsite`，并把结果写进发布记录。
 
-rsync 按内容比较文件。资源上传完成后再切换首页。退出当前构建的 `assets/` 文件从切换时开始保留，满七天后在后续发布时清理。重新启用的资源会取消旧期限。服务器核对当前构建的文件内容时允许这些过渡文件和 `.asset-retirement/` 中的期限记录。
+发布人须事先另存完整旧版，核对能否读回。脚本只留存旧版的 `health.json`，无法用它恢复全站。脚本先补齐新文件，再切换首页，最后更新版本说明并清理旧图。传输期间，同名图片可能已换成新版。退出当前构建的 `assets/` 文件从切换时开始保留，满七天后在后续发布时清理。重新启用的资源会取消旧期限。服务器核对当前构建的文件内容时允许这些过渡文件和 `.asset-retirement/` 中的期限记录。
 
-上传后核对用户平时访问的首页、版本文件、脚本、样式、图片和字体。Cloudflare 当前会给首页插入检测脚本。检查只在比较内容时去掉已核实的完整脚本，其余内容必须与构建一致。脚本模板变化也会报错。记录保存在 `.cache/mathclass-release/records/`，失败也会记录停止位置。文件核对通过不能代替真实账号和 AI 验证。上传失败可能只更新了部分文件，脚本不会自动回滚，也不会把失败记为成功。
+上传后核对用户平时访问的首页、版本文件、脚本、样式、图片和字体。Cloudflare 当前会给首页插入检测脚本。检查只在比较内容时去掉已核实的完整脚本，其余内容必须与构建一致。脚本模板变化也会报错。记录保存在 `.cache/mathclass-release/records/`，失败也会记录停止位置。文件核对通过不能代替真实账号和 AI 验证。上传失败可能只更新了部分文件，脚本不会自动回退。
+
+中断后先比对首页、版本说明和本机发布记录。验收前，服务器在 `.asset-retirement/previous.json` 保留中断前的版本说明。重试时沿用它，验收成功才移除。它只记录版本，不能还原文件。需要恢复时用已备存的完整旧版，核对发布目录和授权，再复查页面和接口。
 
 发布目录固定为 `/var/www/MathClassWebsite/dist`。发布命令只更新网站文件，不改动 Worker、服务器配置或其他服务。构建中的 `health.json` 会另加一串根据源码计算的校验值，用来确认发布文件对应哪份源码；它仍不检查数据库或 AI。
 
@@ -141,11 +153,15 @@ rsync 按内容比较文件。资源上传完成后再切换首页。退出当�
 
 更换源站时，先在新机安装这两个域名的证书和私钥，并准备好[班级网站配置](../deployment/nginx/mathclasswebsite.conf)。私钥不进仓库。运行 `nginx -t`，检查通过后再加载配置。确认 Cloudflare 已把两个域名的请求都转到新机，再分别访问 `/health`。应当看到 `MathClassWebsite`，响应头 `X-Mathclass-Origin` 的值应为 `TLSv1.3` 或 `TLSv1.2`。
 
-## 最近一次发布核验
+## 历史发布记录
+
+这些记录只说明当时的情况。核对当前网站时，分别查看网站版本文件、Worker 实际部署和数据库配置。
+
+本机 `.cache/mathclass-release/records/` 中，2026-12-01 的网页发布记录显示提交 `cf7fd9d9` 验收成功。
 
 2026-11-21 每日法语阅读随 PR #60 上线，网站发布文件已通过线上核对。[PR #60 上线记录](https://github.com/jsfjsf20070513-a11y/rucmathclass/pull/60#issuecomment-7055219112)
 
-Worker 发布版本为 `0ba89e74-2c8d-4243-926e-8a42f637e318`（回滚版本 `8f15c4a9-fb54-4329-815a-07746138b82b`）。
+当时的 Worker 发布版本为 `0ba89e74-2c8d-4243-926e-8a42f637e318`（回滚版本 `8f15c4a9-fb54-4329-815a-07746138b82b`）。
 
 11 月 1 日的字体修正和发布核验器更新见 [PR #59](https://github.com/jsfjsf20070513-a11y/rucmathclass/pull/59)。合并提交、部署时间和公网核验结果记录在该 PR 中。本机详细记录保存在 `.cache/mathclass-release/records/`。
 

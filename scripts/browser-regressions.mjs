@@ -1,4 +1,5 @@
 import { staticDaily } from '../src/lib/dailyContent.js'
+import { dailyTheoremNotes } from '../src/data/dailyTheoremNotes.generated.js'
 import { lectureSamples } from '../src/data/lectureSamples.js'
 import assert from 'node:assert/strict'
 import { fixtureSession, FIXTURE_PASSWORD, FIXTURE_USERS } from './lib/localFixture.mjs'
@@ -10,8 +11,9 @@ export async function checkRegressions({ scenario, baseUrl, rendered, assistantT
   await scenario('daily-cover-and-parole', viewport, async page => {
     const date = '2026-11-22'
     const day = staticDaily(date)
+    const formula = dailyTheoremNotes.find(note => note.title === 'Cauchy 判别准则')
     const monthly = {
-      ...day, theorem: { ...day.theorem, title: '本月定稿' },
+      ...day, theorem: { ...formula, title: '本月定稿' },
       parole: { ...day.parole, text: 'Un jour de plus.' },
     }
     await page.clock.setFixedTime(new Date(date + 'T08:00:00+08:00'))
@@ -28,6 +30,13 @@ export async function checkRegressions({ scenario, baseUrl, rendered, assistantT
     } finally { release() }
     await page.waitForFunction(title => document.querySelector('.mag-theorem-title').textContent === title, monthly.theorem.title)
     assert.equal(await page.locator('.mag-parole-text').textContent(), monthly.parole.text)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    const equation = page.locator('.mag-theorem-formula .katex-display')
+    await equation.waitFor()
+    assert.ok(await equation.evaluate(el => el.scrollWidth > el.clientWidth))
+    await equation.dispatchEvent('wheel', { deltaX: 130 })
+    assert.equal(await page.locator('.mag-theorem').evaluate(el => el.inert), false)
     const shelves = await page.locator('.mag-biblio-grid button').count()
     await page.goto(baseUrl + '/resources#shelf-' + shelves)
     await page.locator('.bib-coda .section-coda-quote').scrollIntoViewIfNeeded()
@@ -90,6 +99,9 @@ export async function checkRegressions({ scenario, baseUrl, rendered, assistantT
     await input.press('Enter')
     await page.getByText('答疑暂时不可用，请稍后再试。', { exact: true }).waitFor()
     assert.equal(await input.inputValue(), '解释一下导数。', '失败后应保留问题')
+    await page.locator('.paper-current a[href="/assistant"]').click()
+    await page.locator('.paper-current a[href="/assistant/new"]').click()
+    assert.equal(await input.inputValue(), '解释一下导数。', '回到目录再打开也能重试')
     fault.chatStatus = 200
     await input.press('Enter')
     await page.getByText('导数描述函数在某一点的变化率。', { exact: true }).waitFor()
@@ -181,10 +193,20 @@ export async function checkRegressions({ scenario, baseUrl, rendered, assistantT
     })
     const changed = page.locator('.lec-page:not([inert]) .lec-option').nth(1)
     await changed.click()
-    await writing
-    assert.equal(await changed.getAttribute('aria-checked'), 'false')
-    release()
-    await page.waitForFunction(() => document.querySelectorAll('.lec-page:not([inert]) .lec-option')[1]?.getAttribute('aria-checked') === 'true')
+    try {
+      await writing
+      assert.equal(await changed.getAttribute('aria-checked'), 'true')
+      const current = page.locator('.lec-page:not([inert])')
+      await current.locator('.lec-turn button').click()
+      const verdict = current.locator('.lec-mine').first()
+      await verdict.waitFor()
+      const correct = await current.locator('.lec-verdict-key').first().textContent()
+      assert.equal(await verdict.textContent(), correct.endsWith('B') ? '✓' : '你选了 B')
+    } finally {
+      release()
+    }
+    await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mcw_lecture_answers_v2') || '{}'))
+      .some(days => days['2026-11-19']?.pending === false))
 
     await page.evaluate(({ token, session }) => localStorage.setItem(token, JSON.stringify(session)), { token, session: fixtureSession(FIXTURE_USERS[1]) })
     const loaded = page.waitForResponse((r) => r.url().includes('/lecture_answers') && r.request().method() === 'GET')
@@ -230,7 +252,9 @@ export async function checkRegressions({ scenario, baseUrl, rendered, assistantT
     assert.equal(await options.nth(0).getAttribute('aria-checked'), 'true')
     await options.nth(1).click()
     await question.getByRole('status').waitFor({ state: 'hidden' })
-    assert.equal(await options.nth(1).getAttribute('aria-checked'), 'true')
+    await question.locator('.lec-option:nth-child(2)[aria-checked="true"]').waitFor()
+    await page.reload()
+    await question.locator('.lec-option:nth-child(2)[aria-checked="true"]').waitFor()
   })
 
   await scenario('lecture-neighbors-and-gaps', viewport, async (page, fault) => {
@@ -295,7 +319,7 @@ export async function checkRegressions({ scenario, baseUrl, rendered, assistantT
     await signIn(page)
     for (const path of ['/reset-password/', '/RESET-PASSWORD/']) {
       await page.goto(`${baseUrl}${path}?error=access_denied&error_code=otp_expired`)
-      await page.getByText('链接已失效或账号发生了变化。请回到登录页重新申请重置邮件。', { exact: true }).waitFor()
+      await page.getByText('链接已失效，或当前账号已更换。请重新申请重置邮件。', { exact: true }).waitFor()
       assert.equal(await page.locator('.password-field input').count(), 0, '过期链接不能借已有登录状态继续改密码')
     }
   })

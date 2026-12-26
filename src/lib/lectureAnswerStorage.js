@@ -43,23 +43,24 @@ function load(storage) {
 }
 
 // 一次 setItem 同时把游客记录归入当前账号并清空游客区。标签页之间只锁本机读写。
-export function answerStorage(storage, locks) {
-  function change(fn) {
-    const run = () => {
-      const book = load(storage)
-      const result = fn(book)
-      if (result.changed) {
-        storage.setItem(lectureAnswersKey, JSON.stringify(book))
-        try { storage.removeItem(legacyKey) } catch { /* v2 已确认，今后只读 v2。 */ }
-      }
-      return result.days
+function change(storage, locks, fn) {
+  const run = () => {
+    const book = load(storage)
+    const result = fn(book)
+    if (result.changed) {
+      storage.setItem(lectureAnswersKey, JSON.stringify(book))
+      try { storage.removeItem(legacyKey) } catch { /* v2 已确认，今后只读 v2。 */ }
     }
-    return locks ? locks.request(lectureAnswersKey, run) : Promise.resolve().then(run)
+    return result.days
   }
+  return locks ? locks.request(lectureAnswersKey, run) : Promise.resolve().then(run)
+}
+
+export function answerStorage(storage, locks) {
   return {
     read(owner) { return load(storage)[owner] || {} },
     claim(owner, active) {
-      return change((book) => {
+      return change(storage, locks, (book) => {
         const days = book[owner] || {}
         const entries = Object.entries(book.guest || {})
         if (!active() || !entries.length) return { days }
@@ -72,7 +73,7 @@ export function answerStorage(storage, locks) {
       })
     },
     save(owner, day, picks, confirmedOnline, active) {
-      return change((book) => {
+      return change(storage, locks, (book) => {
         if (!active()) return { days: {} }
         const days = book[owner] ||= {}
         // 无时间的冲突以账号已确认的答案为准，本机仍可补充其他题。

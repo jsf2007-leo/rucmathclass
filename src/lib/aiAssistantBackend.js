@@ -14,14 +14,17 @@ export function questionTitle(content) {
   return Array.from(content.split('\n[此问题附有图片')[0].trim()).slice(0, 200).join('') || '对话'
 }
 
-async function legacyArchive(userId) {
-  // 单独取最早的问题，旧记录超过 200 条时标题也准确。
-  const readOne = (first) => withRequestDeadline((signal) => {
+function legacyMessage(userId, first) {
+  return withRequestDeadline((signal) => {
     let query = supabase.from(AI_MESSAGES_TABLE).select('id, role, content, created_at').eq('user_id', userId)
     if (first) query = query.eq('role', 'user').order('created_at', { ascending: true })
     return query.order('id', { ascending: first }).limit(1).abortSignal(signal).maybeSingle()
   })
-  const [first, last] = await Promise.all([readOne(true), readOne(false)])
+}
+
+async function legacyArchive(userId) {
+  // 单独取最早的问题，旧记录超过 200 条时标题也准确。
+  const [first, last] = await Promise.all([legacyMessage(userId, true), legacyMessage(userId, false)])
   const error = first.error || last.error
   if (isMissingTable(error)) return { mode: 'compat', entries: [] }
   if (error) throw error
@@ -58,24 +61,37 @@ export async function fetchMessages(userId, limit = 200, conversationId = LEGACY
   if (!isSupabaseConfigured || !supabase) return { mode: 'disabled', messages: [] }
   if (!userId) return { mode: 'official', messages: [] }
 
-  const { data, error } = await withRequestDeadline((signal) => {
-    let query = supabase.from(AI_MESSAGES_TABLE).select('role, content, created_at').eq('user_id', userId)
+  const { data, count, error } = await withRequestDeadline((signal) => {
+    let query = supabase.from(AI_MESSAGES_TABLE)
+      .select('role, content, created_at', { count: 'exact' })
+      .eq('user_id', userId)
     if (conversationId !== LEGACY_ID) query = query.eq('conversation_id', conversationId)
     return query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit).abortSignal(signal)
   })
   if (isMissingTable(error)) return { mode: 'compat', messages: [] }
   if (error) throw error
-  return { mode: 'official', messages: data.reverse().map(({ role, content }) => ({ role, content })) }
+  const messages = data.reverse().map(({ role, content }) => ({ role, content }))
+  return { mode: 'official', messages, total: count ?? data.length }
+}
+
+const historyLimit = 20000
+const partialAnswer = '\n\n（历史记录只保存了这条回答的一部分。）'
+
+function historyAnswer(content) {
+  if (content.length <= historyLimit) return content
+  // 不能拆开表情符号等占两个编码单元的字符。重开对话仍能看出回答不完整。
+  const prefix = content.slice(0, historyLimit - partialAnswer.length).replace(/[\uD800-\uDBFF]$/, '')
+  return prefix + partialAnswer
 }
 
 export async function saveTurn(userId, userMessage, reply, conversationId = LEGACY_ID, title = null) {
   if (!isSupabaseConfigured || !supabase) return { mode: 'disabled' }
   if (!userId) throw new Error('saveTurn: userId is required.')
 
-  const question = (userMessage.content + (userMessage.imageData ? '\n[此问题附有图片；图片仅在发送时的页面内可用，继续问图请重新上传。]' : '')).slice(0, 20000)
-  // 截断时不能把一个字符的 UTF-16 代理对拆开传给数据库。
-  const answer = reply.content.slice(0, 20000).replace(/[\uD800-\uDBFF]$/, '')
-  const truncated = answer.length < reply.content.length
+  const attachment = userMessage.imageData ? '\n[此问题附有图片，追问时请重新上传。]' : ''
+  const question = (userMessage.content + attachment).slice(0, historyLimit)
+  const answer = historyAnswer(reply.content)
+  const truncated = reply.content.length > historyLimit
   if (conversationId !== LEGACY_ID) {
     const { data, error } = await withRequestDeadline((signal) => supabase.rpc('save_ai_turn', {
       p_user_id: userId, p_id: conversationId, p_title: title, p_question: question, p_reply: answer,
@@ -94,8 +110,8 @@ export async function saveTurn(userId, userMessage, reply, conversationId = LEGA
   return { mode: 'official', updated_at: rows[1].created_at, truncated, lastMessageId: data?.at(-1)?.id }
 }
 
-export async function deleteConversation(userId, entry) {
-  if (entry.id === LEGACY_ID) return clearMessages(userId, entry.lastMessageId)
+export async function deleteConversation(userId, entry, expected) {
+  if (entry.id === LEGACY_ID) return clearMessages(userId, entry.lastMessageId, expected)
   // 另一台设备已经续写时，保留新消息，交给用户刷新后核对。
   const { data, error } = await withRequestDeadline((signal) => supabase.from(conversationsTable).delete()
     .eq('user_id', userId).eq('id', entry.id).eq('updated_at', entry.updated_at).select('id').abortSignal(signal))
@@ -104,12 +120,12 @@ export async function deleteConversation(userId, entry) {
   return { mode: 'official' }
 }
 
-export async function clearMessages(userId, lastMessageId) {
+export async function clearMessages(userId, lastMessageId, expected) {
   if (!isSupabaseConfigured || !supabase) return { mode: 'disabled' }
   if (!userId) return { mode: 'official' }
 
-  const { data: latest, error: readError } = await withRequestDeadline((signal) => supabase.from(AI_MESSAGES_TABLE)
-    .select('id').eq('user_id', userId).order('id', { ascending: false }).limit(1).abortSignal(signal).maybeSingle())
+  const { data: latest, count, error: readError } = await withRequestDeadline((signal) => supabase.from(AI_MESSAGES_TABLE)
+    .select('id', { count: 'exact' }).eq('user_id', userId).order('id', { ascending: false }).limit(1).abortSignal(signal).maybeSingle())
   if (isMissingTable(readError)) return { mode: 'compat' }
   if (readError) throw readError
   // 旧标签页可能刚续写过。最后一条消息的版本无法证明库仍是单段模式。
@@ -117,6 +133,9 @@ export async function clearMessages(userId, lastMessageId) {
     .select('id').eq('user_id', userId).limit(1).abortSignal(signal))
   if (!schemaError) throw new UserFacingError('对话列表已更新，请刷新页面。')
   if (!isMissingTable(schemaError)) throw schemaError
+  if (expected != null && count !== expected) {
+    throw new UserFacingError('这段对话有新消息。请刷新后核对，再决定是否删除。')
+  }
   if (!latest) return { mode: 'official' }
   if (lastMessageId != null && latest.id !== lastMessageId) throw new Error('Conversation changed')
   const { error } = await withRequestDeadline((signal) => supabase.from(AI_MESSAGES_TABLE).delete()

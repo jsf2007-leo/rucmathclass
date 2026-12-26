@@ -13,8 +13,8 @@
 }
 
 @keyframes magFadeIn {
-  from { opacity: 0; transform: translateY(20px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(20px); visibility: hidden; }
+  to { opacity: 1; transform: translateY(0); visibility: visible; }
 }
 
 @keyframes magArrive {
@@ -158,6 +158,7 @@
 .paper-copy :is(.mag-page, .bib-page):not([inert]) [data-animate] {
   animation: none !important;
   opacity: 1 !important;
+  visibility: inherit !important;
 }
 .paper-copy:empty { display: none; }
 .paper-wait > .paper-copy,

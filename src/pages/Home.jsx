@@ -16,15 +16,11 @@ import { useConnexionTransition } from '../hooks/useConnexionTransition'
 import { flipNavigation } from '../lib/flipNav'
 import { normalizeRoutePath } from '../lib/routePath'
 
-// 扉页：全屏横翻，各页样式在 App.css 的 .mag 下。
-// 一本 5 页横翻的美术馆图录 + 撕开进入的 Connexion 屏。100svh 无纵向滚动。
-// 01 封面(60 人肖像墙 + 天气 canvas)/ 02 Lecture / 03 Théorème /
-// 04 Bibliothèque / 05 Parole(木色)→ 撕开 → 06 Connexion(原地对接 auth)。
-
-// 未登录 5 页;登录后插入 05 Correspondance(AI 答疑之门),Parole 顺延为 06 压卷。
+// 未登录时共五页。登录后在书架和引语之间增加答疑页。
+// 末页展开的登录表单不另占页码。排版见 styles/magazine.css。
 const SIDES_BASE = ['none', 'right', 'left', 'top', 'bottom']
 const SIDES_FULL = ['none', 'right', 'left', 'top', 'left', 'bottom']
-// ← Accueil 按来路落页:从阅读回 02、从书目回 04、从答疑回 05、从登录回压卷 Parole。
+// 从栏目返回首页时，留在刚才翻开的那一页。
 const returnPageFor = (from, hasAssistant) => ({
   '/lecture': 1,
   '/resources': 3,
@@ -59,7 +55,7 @@ export default function Home({ visit }) {
   const [coverReady, setCoverReady] = useState(!fromPublicHeader)
   const revealCover = useCallback(() => setCoverReady(true), [])
 
-  // Connexion 屏(原地渲染,对接 Supabase auth)
+  // 登录表单在末页原地展开。
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
@@ -110,7 +106,6 @@ export default function Home({ visit }) {
   const { theorem: dailyTheorem, parole } = useDailyContent()
   const editionDateLabel = getEditionDateLabel()
   const coverInk = weatherInkFor(weather)
-  const displayName = user?.user_metadata?.nickname || user?.user_metadata?.real_name || user?.email || ''
 
   useCoverAtmosphere({ weather, page, canvasRef, contentRef: coverContentRef })
 
@@ -200,7 +195,7 @@ export default function Home({ visit }) {
             <p className="mag-kicker" lang="fr" data-animate="">Rappel mathématique</p>
             <h2 className="mag-theorem-title" data-animate="">{dailyTheorem.title}</h2>
             <div
-              className="mag-theorem-formula"
+              className="mag-theorem-formula" data-horizontal-scroll=""
               data-animate=""
               dangerouslySetInnerHTML={{ __html: dailyTheorem.displayHtml }}
             />
@@ -272,8 +267,7 @@ export default function Home({ visit }) {
         <footer className="mag-parole-foot">
           {sessionLoading || sessionError ? <AuthStatus /> : user ? (
             <p>
-              <span>已登录 · {displayName}</span>
-              <button type="button" className="mag-parole-link" onClick={signOut} disabled={signingOut}>{signingOut ? '退出中…' : '退出'}</button>
+              <button type="button" className="mag-parole-link" onClick={signOut} disabled={signingOut}>{signingOut ? '退出中…' : '退出登录'}</button>
             </p>
           ) : isAuthEnabled ? (
             <p>
@@ -288,13 +282,13 @@ export default function Home({ visit }) {
         </footer>
       </section>
 
-      {/* ── 06 Connexion(撕开后露出;原地对接 Supabase auth) ── */}
+      {/* ── 末页内的登录表单 ── */}
       <section ref={loginRef} className="mag-page mag-connexion" aria-label="Connexion">
         <form className="mag-connexion-box" onSubmit={handleConnexion}>
           <h2 className="mag-connexion-title" lang="fr">Connexion</h2>
           {user ? (
             <>
-              <p className="mag-connexion-done">Connecté · 已登录 {displayName}</p>
+              <p className="mag-connexion-done">Connecté · 已登录</p>
               <button type="button" className="text-action" onClick={() => splitParole(false)} lang="fr">
                 Retour&nbsp;→
               </button>

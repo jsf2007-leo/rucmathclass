@@ -59,6 +59,10 @@ export function validateCatalog(items) {
         (item.subject !== '' && !validSubject(item.subject))) {
       throw new Error('书目字段无效')
     }
+    if (item.textbookUrl !== undefined) {
+      if (typeof item.textbookUrl !== 'string' || item.textbookUrl.length > 2048) throw new Error('教材链接无效')
+      publicResourceUrl(item.textbookUrl)
+    }
     const url = linkIdentity(item.url)
     const title = item.title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
     if (ids.has(item.id) || urls.has(url) || titles.has(title)) throw new Error('书目重复')
@@ -71,7 +75,7 @@ export function validateCatalog(items) {
   for (const id of protectedResourceIds) {
     const original = staticResourceCatalog.find(item => item.id === id)
     const current = items.find(item => item.id === id)
-    if (!current || current.category !== original.category || current.title !== original.title || current.access !== original.access || current.textbookUrl !== original.textbookUrl) {
+    if (!current || current.category !== original.category || current.title !== original.title || current.access !== original.access || Boolean(current.textbookUrl) !== Boolean(original.textbookUrl)) {
       throw new Error('须保留受保护书目：' + id)
     }
   }

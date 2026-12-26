@@ -96,9 +96,9 @@ describe('chat handler contract after access verification', () => {
     await request({ messages: [{ role: 'user', content: '旧客户端' }], image })
     expect(contents[0][0].parts[1]).toEqual({ inlineData: image })
   })
-  it('accepts image-only messages', async () => {
+  it.each(['', undefined])('纯图片可以省略说明或留空（%s）', async content => {
     upstream(async () => answer('ok'))
-    expect((await request({ messages: [{ role: 'user', content: '', image }] })).status).toBe(200)
+    expect((await request({ messages: [{ role: 'user', content, image }] })).status).toBe(200)
   })
   it('rejects invalid or excessive images instead of silently discarding them', async () => {
     const generate = vi.fn(async () => answer('ok'))
@@ -111,11 +111,17 @@ describe('chat handler contract after access verification', () => {
   it('rejects an oversized user question without silently truncating its conditions', async () => {
     expect((await request({ messages: [{ role: 'user', content: 'a'.repeat(4001) }] })).status).toBe(400)
   })
-  it('allows continuing old long questions rather than permanently blocking the thread', async () => {
-    upstream(async () => answer('ok'))
+  it('旧问题过长不影响继续提问，上一条回答的最后一步仍保留', async () => {
+    const explanation = '计算'.repeat(2010) + '必须排除 x = 0'
+    const generate = vi.fn(async () => answer('ok'))
+    upstream(generate)
     expect((await request({ messages: [
-      { role: 'user', content: 'a'.repeat(4100) }, { role: 'model', content: 'answer' }, { role: 'user', content: '继续' },
+      { role: 'user', content: 'a'.repeat(4100) },
+      { role: 'model', content: explanation },
+      { role: 'user', content: '为什么要排除零？' },
     ] })).status).toBe(200)
+    const sent = JSON.parse(generate.mock.calls[0][1].body).contents
+    expect(sent[1].parts[0].text).toBe(explanation)
   })
   it('keeps the system prompt for Gemma when an older client starts the context with a model turn', async () => {
     let payload
@@ -133,11 +139,6 @@ it.each([null, 0, false, [], { text: '问题' }])('rejects non-string message co
   vi.stubGlobal('fetch', vi.fn())
   expect((await request({ messages: [{ role: 'user', content, image }] })).status).toBe(400)
   expect(fetch).not.toHaveBeenCalled()
-})
-
-it('still accepts an image-only message with an omitted caption', async () => {
-  upstream(async () => answer('ok'))
-  expect((await request({ messages: [{ role: 'user', image }] })).status).toBe(200)
 })
 
 it.each(['MAX_TOKENS', 'SAFETY', undefined])('falls back from an unfinished JSON candidate (%s) and omits thought parts', async finishReason => {

@@ -40,6 +40,7 @@ describe('按账号分段的答疑目录', () => {
     fail(new Error('offline'))
     expect(await sending).toBe(false)
     expect(archive.getSnapshot().entries).toEqual([original])
+    expect(archive.thread(archive.newThreadId()).getSnapshot().input).toBe('第一问')
     await draft.send('第一问')
     await draft.send('另一问')
     expect(history.saveTurn.mock.calls.map((args) => args.slice(3))).toEqual([['draft', '第一问'], ['draft', null]])
@@ -70,6 +71,17 @@ describe('按账号分段的答疑目录', () => {
     animation.resolve()
     await removing
     expect(archive.getSnapshot()).toMatchObject({ entries: [], deletions: {} })
+  })
+
+  it('手机在电脑两次提问之间续写，电脑再发一问也不能删除没看到的消息', async () => {
+    const { archive, history } = await setup()
+    const thread = archive.thread('math')
+    await thread.initialize()
+    await thread.send('电脑上的追问')
+    history.fetchMessages.mockResolvedValueOnce({ mode: 'official', total: 6, messages: [reply] })
+    await archive.remove('math')
+    expect(archive.getSnapshot().error).toContain('新消息')
+    expect(history.deleteConversation).not.toHaveBeenCalled()
   })
 
   it('版本检查拒绝删除后，保留原条目并显示现有提示', async () => {
@@ -116,7 +128,10 @@ describe('按账号分段的答疑目录', () => {
     await thread.send('画一个三角形')
     const reopened = archive.thread('draft')
     await reopened.initialize()
-    expect(reopened.getSnapshot()).toMatchObject({ notice: expect.stringContaining('保存未确认'), messages: expect.arrayContaining([reply]) })
+    expect(reopened.getSnapshot()).toMatchObject({ notice: expect.stringContaining('未确认保存'), messages: expect.arrayContaining([reply]) })
+    await reopened.send('第二问')
+    expect(history.saveTurn.mock.calls.at(-1).at(-1)).toBe('第二问')
+    expect(reopened.getSnapshot().notice).toContain('第 1 条')
     await archive.remove('draft')
     expect(history.deleteConversation).not.toHaveBeenCalled()
     expect(archive.getSnapshot().error).toContain('核对历史')

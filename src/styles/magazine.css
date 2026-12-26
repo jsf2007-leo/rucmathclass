@@ -1,6 +1,6 @@
 /* ══════════════════════════════════════════════════════════════════
    杂志页面，结构说明见 docs/design-constitution.md
-   .mag-* = 扉页五页翻页刊 + Connexion。翻页物理在 usePageFlip,此处只管纸面。
+   翻页手势由 usePageFlip 处理，这里只管排版。
    ══════════════════════════════════════════════════════════════════ */
 
 .mag {
@@ -373,6 +373,8 @@
   letter-spacing: 0.02em;
 }
 .mag-parole-link {
+  position: relative;
+  flex: none;
   background: transparent;
   border: none;
   padding: 0;
@@ -381,6 +383,7 @@
   font: inherit;
   transition: color 0.2s ease;
 }
+.mag-parole-link::before { content: ""; position: absolute; inset: -13px -8px; }
 .mag-parole-link:hover,
 .mag-parole-link:focus-visible { color: var(--mag-wine-hover); }
 
@@ -504,6 +507,15 @@
   .mag-biblio-label { text-align: center; }
   .mag-biblio-zh { margin-bottom: 24px; }
   .mag-connexion-box { width: min(320px, 86vw); }
+}
+
+@media (max-height: 470px) and (orientation: landscape) {
+  .mag-biblio { padding-block: 12px 56px; }
+  .mag-biblio-zh { margin-bottom: 10px; }
+  .mag-biblio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; }
+  .mag-biblio-row { padding-block: 9px; }
+  .mag-biblio-row:nth-child(3) { border-bottom: 1px solid var(--mag-hairline); }
+  .mag-biblio-label { font-size: 15px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

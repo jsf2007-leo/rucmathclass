@@ -10,43 +10,52 @@ const CHECKS = ['lint', 'test', 'build', 'worker:check', 'browser:check']
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 export const releaseDirectory = (root) => join(root, '.cache/mathclass-release')
 
+async function collectFiles(directory, path, result) {
+  const entries = await readdir(path, { withFileTypes: true })
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = join(path, entry.name)
+    if (entry.isSymbolicLink()) throw new Error('发布文件中不能包含符号链接。')
+    if (entry.isDirectory()) await collectFiles(directory, full, result)
+    else if (entry.isFile()) result[relative(directory, full)] = digest(await readFile(full))
+  }
+}
+
 export async function fileManifest(directory) {
   const result = {}
-  async function visit(path) {
-    for (const entry of (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = join(path, entry.name)
-      if (entry.isSymbolicLink()) throw new Error('发布文件中不能包含符号链接。')
-      if (entry.isDirectory()) await visit(full)
-      else if (entry.isFile()) result[relative(directory, full)] = digest(await readFile(full))
-    }
-  }
-  await visit(directory)
+  await collectFiles(directory, directory, result)
   return result
 }
 
-// 本机缓存还核对每个依赖文件的大小、修改时间和元数据变更时间。
-// ctime 让手改依赖后恢复 mtime 也不能沿用旧结果；无需读取闲置的云端文件。
+async function collectDependencies(directory, path, inputs) {
+  const entries = await readdir(path, { withFileTypes: true })
+  await Promise.all(entries.map(async entry => {
+    if (entry.name === '.DS_Store') return
+    if (path === directory && ['.vite', '.vite-temp', '.cache'].includes(entry.name)) return
+    const full = join(path, entry.name)
+    if (entry.isDirectory()) await collectDependencies(directory, full, inputs)
+    else inputs.push({ path: full, name: relative(directory, full), link: entry.isSymbolicLink() })
+  }))
+}
+
+// ctime 让手改依赖后恢复 mtime 也不能沿用旧结果，无需读取闲置的云端文件。
 async function installedDigest(root) {
   const directory = await realpath(join(root, 'node_modules'))
   const inputs = []
-  async function visit(path) {
-    await Promise.all((await readdir(path, { withFileTypes: true })).map(async (entry) => {
-      if (entry.name === '.DS_Store' || (path === directory && ['.vite', '.vite-temp', '.cache'].includes(entry.name))) return
-      const full = join(path, entry.name)
-      if (entry.isDirectory()) await visit(full)
-      else inputs.push({ path: full, name: relative(directory, full), link: entry.isSymbolicLink() })
-    }))
-  }
-  await visit(directory)
+  await collectDependencies(directory, directory, inputs)
   inputs.sort((a, b) => a.name.localeCompare(b.name))
   const hashes = new Array(inputs.length)
   let cursor = 0
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (cursor < inputs.length) {
       const index = cursor++, entry = inputs[index]
-      if (entry.link && !(await realpath(entry.path)).startsWith(directory + sep)) throw new Error('依赖链接指向 node_modules 以外，请先用 npm ci 重新安装。')
+      if (entry.link && !(await realpath(entry.path)).startsWith(directory + sep)) {
+        throw new Error('依赖链接指向 node_modules 以外，请先按开发说明检查依赖。')
+      }
       const info = await lstat(entry.path, { bigint: true })
-      hashes[index] = [entry.name, String(info.size), String(info.mtimeNs), String(info.ctimeNs), String(info.ino), entry.link ? await readlink(entry.path) : '']
+      hashes[index] = [
+        entry.name, String(info.size), String(info.mtimeNs), String(info.ctimeNs),
+        String(info.ino), entry.link ? await readlink(entry.path) : '',
+      ]
     }
   }))
   return digest(JSON.stringify(hashes))

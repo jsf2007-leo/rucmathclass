@@ -7,7 +7,7 @@ function clientFor(fixture) {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: async (url, options = {}) => {
       const result = fixture.handle({ url, method: options.method, headers: Object.fromEntries(new Headers(options.headers)), body: options.body ? JSON.parse(options.body) : {} })
-      return new Response(result.status === 204 ? null : JSON.stringify(result.json), { status: result.status, headers: { 'Content-Type': 'application/json' } })
+      return new Response(result.status === 204 ? null : JSON.stringify(result.json), { status: result.status, headers: { 'Content-Type': 'application/json', ...result.headers } })
     } },
   })
 }
