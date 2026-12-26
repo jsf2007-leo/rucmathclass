@@ -2,7 +2,9 @@ import { withRequestDeadline } from './requestDeadline'
 import { getAccessToken } from './authBackend'
 import { UserFacingError } from './userFacingError'
 
-const AI_ENDPOINT = import.meta.env.VITE_AI_ENDPOINT || 'https://rucmathclass.com/api/chat'
+// 正式网站从当前网址请求答疑。开发服务器没有答疑接口，默认使用主站。
+const AI_ENDPOINT = import.meta.env.VITE_AI_ENDPOINT ||
+  (import.meta.env.DEV ? 'https://rucmathclass.com/api/chat' : '/api/chat')
 const MAX_CONTEXT = 20
 const INVALID_CONTENT_MESSAGES = new Set([
   '图片格式无效，请重新选择图片。',
