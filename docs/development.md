@@ -117,6 +117,14 @@ node scripts/seed-daily.mjs --local --batch "$batch"
 
 CI（GitHub 上的自动检查）的触发条件见 [ci.yml](../.github/workflows/ci.yml)。以开发分支为目标的 PR 不会触发当前流程；改为合入主分支后，要重新核对检查结果。
 
+## 注册、登录和找回密码的邮件
+
+自 2026-12-26 起，Supabase 通过 Resend 发送班级网站的验证邮件，发件人为「班级网站」`noreply@auth.rucmathclass.com`。注册确认、登录验证码和找回密码共用额度。Supabase 项目每小时最多发 30 封，Resend 免费版每天最多发 100 封、每月最多发 3,000 封。未开启超额付费。
+
+同学收不到邮件时，先查 Supabase 的认证日志。若请求返回 429，在 Authentication → Rate Limits 核对发送频率和额度。若请求成功，再到 Resend → Emails 查看投递状态。显示已送达时，请同学也检查垃圾邮件。
+
+更换密钥时，在 Resend 选择 Sending access，只允许从 `auth.rucmathclass.com` 发信。在 Supabase 的 Authentication → Emails → SMTP Settings 更新密码，密钥不写入仓库。用测试邮箱依次完成注册确认、密码重置和验证码登录，确认三封邮件都能收到并使用。
+
 ## 数据库文件
 
 `sql/schema/` 保存当前表定义，`sql/audit/` 用于只读核查，`sql/legacy/` 保存旧文件。这些 SQL 不是一套可顺序执行的安装脚本。
