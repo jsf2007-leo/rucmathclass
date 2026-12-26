@@ -1,111 +1,170 @@
 import { createAssistantConversation } from './assistantConversation'
-import { questionTitle } from './aiAssistantBackend'
-import { userErrorMessage } from './userFacingError'
+import { LEGACY_ID, questionTitle } from './aiAssistantBackend'
+import { UserFacingError, userErrorMessage } from './userFacingError'
 
 const readError = '对话列表加载失败。请刷新后重试。'
 const deleteError = '删除结果未确认。请刷新后核对这段对话。'
 
-// 目录和未确认的写入都只属于这个登录账号。
-export function createAssistantArchive({ userId, history, request }) {
-  let state = { mode: null, entries: [], deletions: {}, error: '' }
-  let generation = 0
-  const threads = new Map()
-  const listeners = new Set()
-  function emit(patch) {
-    state = { ...state, ...patch }
-    listeners.forEach((notify) => notify())
-  }
-  const entryFor = (id) => state.entries.find((entry) => entry.id === id)
+export function createAssistantArchive(options) {
+  return new AssistantArchive(options)
+}
 
-  function updateEntry(id, message, saved) {
+// 目录、草稿和未确认的写入只属于当前账号。
+class AssistantArchive {
+  state = { mode: null, entries: [], deletions: {}, error: '' }
+  generation = 0
+  threads = new Map()
+  listeners = new Set()
+  failedDraft = null
+
+  constructor({ userId, history, request }) {
+    this.userId = userId
+    this.history = history
+    this.request = request
+  }
+
+  getSnapshot = () => this.state
+  subscribe = (notify) => {
+    this.listeners.add(notify)
+    return () => this.listeners.delete(notify)
+  }
+
+  emit(patch) {
+    this.state = { ...this.state, ...patch }
+    this.listeners.forEach((notify) => notify())
+  }
+
+  async initialize() {
+    const token = ++this.generation
+    try {
+      const result = await this.history.fetchConversations(this.userId)
+      if (token === this.generation) this.emit(result)
+    } catch {
+      if (token === this.generation) this.emit({ error: readError })
+    }
+  }
+
+  entryFor(id) {
+    return this.state.entries.find((entry) => entry.id === id)
+  }
+
+  updateEntry(id, title, saved) {
     const entry = {
-      id, title: entryFor(id)?.title || questionTitle(message.content),
+      id, title,
       updated_at: saved?.updated_at || new Date().toISOString(),
       ...(saved?.lastMessageId != null && { lastMessageId: saved.lastMessageId }),
     }
-    emit({ entries: [entry, ...state.entries.filter((other) => other.id !== id)]
-      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)) })
+    const entries = this.state.entries.filter((other) => other.id !== id)
+    entries.unshift(entry)
+    entries.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+    this.emit({ entries })
   }
 
-  function thread(id) {
-    if (threads.has(id)) return threads.get(id)
-    const stored = entryFor(id)
-    const mode = state.mode === 'legacy' ? 'official' : state.mode
-    let needsTitle = !stored
+  startQuestion(id, message) {
+    if (message) {
+      if (id === this.failedDraft) this.failedDraft = null
+      this.updateEntry(id, questionTitle(message.content))
+    } else {
+      this.failedDraft = id
+      this.emit({ entries: this.state.entries.filter((entry) => entry.id !== id) })
+    }
+  }
+
+  newThreadId() {
+    return this.failedDraft || crypto.randomUUID()
+  }
+
+  cachedThread(id) {
+    return this.threads.get(id)
+  }
+
+  thread(id) {
+    if (this.threads.has(id)) return this.threads.get(id)
+    const stored = this.entryFor(id)
+    const mode = this.state.mode === 'legacy' ? 'official' : this.state.mode
+    let title = stored?.title
     const conversation = createAssistantConversation({
-      userId, request,
+      userId: this.userId,
+      request: this.request,
       history: {
-        fetchMessages: () => stored ? history.fetchMessages(userId, undefined, id) : Promise.resolve({ mode, messages: [] }),
-        saveTurn: (_, message, reply) => history.saveTurn(userId, message, reply, id,
-          needsTitle ? (entryFor(id)?.title || questionTitle(message.content)) : null),
-        clearMessages: () => history.deleteConversation(userId, entryFor(id)),
+        fetchMessages: () => stored
+          ? this.history.fetchMessages(this.userId, undefined, id)
+          : Promise.resolve({ mode, messages: [] }),
+        saveTurn: (_, message, reply) => this.history.saveTurn(
+          this.userId, message, reply, id, title ? null : questionTitle(message.content),
+        ),
+        clearMessages: (_, expected) => this.clearThread(id, expected),
       },
-      onFirstQuestion(message) {
-        if (stored) return
-        if (message) updateEntry(id, message)
-        else emit({ entries: state.entries.filter((entry) => entry.id !== id) })
-      },
-      onAnswered(message, saved) {
-        if (saved?.mode === 'official') needsTitle = false
-        updateEntry(id, message, saved)
+      onFirstQuestion: stored ? null : (message) => this.startQuestion(id, message),
+      onAnswered: (message, saved) => {
+        if (!title && saved?.mode === 'official') title = questionTitle(message.content)
+        this.updateEntry(id, title || this.entryFor(id)?.title || questionTitle(message.content), saved)
       },
     })
-    threads.set(id, conversation)
+    this.threads.set(id, conversation)
     return conversation
   }
 
-  function clearDeletion(id) {
-    const deletions = { ...state.deletions }
+  async clearThread(id, expected) {
+    const entry = this.entryFor(id)
+    if (id === LEGACY_ID) return this.history.deleteConversation(this.userId, entry, expected)
+    // 别的设备先提问，本机再追问时，最新时间会变成本机的。还得核对消息总数。
+    if (expected != null) {
+      const token = this.generation
+      const latest = await this.history.fetchMessages(this.userId, 1, id)
+      if (token !== this.generation || latest.mode !== 'official') throw new Error(deleteError)
+      if (latest.total !== expected) {
+        throw new UserFacingError('这段对话有新消息。请刷新后核对，再决定是否删除。')
+      }
+    }
+    return this.history.deleteConversation(this.userId, entry)
+  }
+
+  clearDeletion(id) {
+    const deletions = { ...this.state.deletions }
     delete deletions[id]
     return deletions
   }
 
-  async function remove(id, collapseRow) {
-    const entry = entryFor(id)
-    const conversation = threads.get(id)
-    if (!entry || state.deletions[id] || conversation?.getSnapshot().busy) return
-    const token = generation
-    emit({ deletions: { ...state.deletions, [id]: 'deleting' }, error: '' })
+  async remove(id, collapseRow) {
+    const entry = this.entryFor(id)
+    const conversation = this.threads.get(id)
+    if (!entry || this.state.deletions[id] || conversation?.getSnapshot().busy) return
+    const token = this.generation
+    this.emit({ deletions: { ...this.state.deletions, [id]: 'deleting' }, error: '' })
     try {
       if (conversation) {
         if (!await conversation.clear()) throw new Error(deleteError)
       } else {
-        await history.deleteConversation(userId, entry)
+        await this.history.deleteConversation(this.userId, entry)
       }
     } catch (error) {
-      if (token === generation) emit({ deletions: clearDeletion(id), error: conversation?.getSnapshot().error || userErrorMessage(error, deleteError) })
+      if (token === this.generation) {
+        this.emit({
+          deletions: this.clearDeletion(id),
+          error: conversation?.getSnapshot().error || userErrorMessage(error, deleteError),
+        })
+      }
       return
     }
-    if (token !== generation) return
+    if (token !== this.generation) return
     conversation?.dispose()
-    threads.delete(id)
-    emit({ deletions: { ...state.deletions, [id]: 'deleted' } })
+    this.threads.delete(id)
+    this.emit({ deletions: { ...this.state.deletions, [id]: 'deleted' } })
     try {
       await collapseRow?.()
     } finally {
-      if (token === generation) emit({ entries: state.entries.filter((other) => other.id !== id), deletions: clearDeletion(id) })
+      if (token === this.generation) {
+        const entries = this.state.entries.filter((other) => other.id !== id)
+        this.emit({ entries, deletions: this.clearDeletion(id) })
+      }
     }
   }
 
-  return {
-    getSnapshot: () => state,
-    subscribe: (notify) => { listeners.add(notify); return () => listeners.delete(notify) },
-    async initialize() {
-      const token = ++generation
-      try {
-        const result = await history.fetchConversations(userId)
-        if (token === generation) emit(result)
-      } catch {
-        if (token === generation) emit({ error: readError })
-      }
-    },
-    thread,
-    cachedThread: (id) => threads.get(id),
-    remove,
-    dispose() {
-      generation += 1
-      for (const conversation of threads.values()) conversation.dispose()
-      threads.clear()
-    },
+  dispose() {
+    this.generation += 1
+    for (const conversation of this.threads.values()) conversation.dispose()
+    this.threads.clear()
+    this.failedDraft = null
   }
 }

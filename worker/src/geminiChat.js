@@ -4,9 +4,7 @@ import { createRequestScope } from './requestScope.js'
 import { beijingDate } from './lectureStore.js'
 
 // 动态查询聊天模型，失败时使用下面的候选列表。
-// 每小时从 ListModels 拉一次当前可用模型,自动排序(flash 新版本优先 → pro →
-// flash-lite → gemma 兜底);Google 上新模型自动收编,不用改代码。
-// ListModels 失败时用静态兜底链(2026-08 快照)。
+// 每小时更新候选列表。优先试用 Flash，再依次考虑 Pro、Flash Lite 和 Gemma。
 const CHAIN_TTL_MS = 3600 * 1000
 const CHAIN_MAX = 10
 const FALLBACK_CHAIN = [
@@ -18,7 +16,7 @@ const FALLBACK_CHAIN = [
   'gemma-3-27b-it',
   'gemma-3-12b-it',
 ]
-// 排除:别名(latest 与具体版本重复)、特种模态与实验通道。
+// 排除重复别名、专用模型和实验版本。
 const CHAIN_EXCLUDE = /latest|tts|image|imagen|veo|embed|audio|live|dialog|native|computer|research|robotic|banana|antigravity|thinking|-exp|preview-\d|aqa|learnlm/i
 
 let chainCache = null
@@ -58,7 +56,7 @@ async function getChatModels(env, signal) {
         return chainCache
       }
     }
-  } catch { /* 请求仍有效时才走兜底 */ } finally { scope.close() }
+  } catch { /* 只在请求仍有效时使用静态列表 */ } finally { scope.close() }
   signal.throwIfAborted()
   return FALLBACK_CHAIN
 }
@@ -73,91 +71,94 @@ function candidateReply(event) {
 
 async function* geminiChunks(body) {
   let finished = false
+  let started = false
   for await (const event of modelEvents(body)) {
     const reply = candidateReply(event)
-    if (reply.text) yield reply.text
+    // 空白不能抢在有效回答前面胜出。正文开始后的换行和空格要保留。
+    if (reply.text.trim()) started = true
+    if (started && reply.text) yield reply.text
     if (reply.finished) finished = true
   }
   if (!finished) throw new Error('Gemini 回复未完成')
 }
 
-export async function geminiChat(contents, env, signal, origin, emit) {
-  const prompt = '这里是中法学院 2025 级数学班网站。今天是北京时间 ' + beijingDate(Date.now()) + '。'
-  // 组装上游模型请求；调度和错误归因独立于前端对话状态。
-  const buildBody = (model) => {
-    if (model.startsWith('gemma')) {
-      // Gemma 不支持 systemInstruction:把系统提示折进第一条 user 消息。
-      const firstUser = contents.findIndex((c) => c.role === 'user')
-      const folded = contents.map((c, k) => (k === firstUser
-        ? { ...c, parts: [{ text: `${prompt}\n\n---\n\n` }, ...c.parts] }
-        : c))
-      return JSON.stringify({ contents: folded, generationConfig: { temperature: 0.5, maxOutputTokens: 8192 } })
-    }
-    return JSON.stringify({
-      systemInstruction: { parts: [{ text: prompt }] },
-      contents,
-      generationConfig: { temperature: 0.5, maxOutputTokens: 8192 },
-    })
+function buildBody(model, contents) {
+  const prompt = '这里是中法学院 2025 级数学班网站。今天是北京时间 ' + beijingDate(Date.now()) + '。\n你不能查看网站当天的内容或个人学习记录。需要这些材料时，请说明无法核对，并请同学提供题目。' +
+    '如果解题需要原图，但你看不到图片，请对方重新上传，不要猜测图片内容。'
+  if (model.startsWith('gemma')) {
+    // Gemma 需要把系统提示放在第一个问题前面。
+    const firstUser = contents.findIndex((c) => c.role === 'user')
+    const folded = contents.map((c, k) => (k === firstUser
+      ? { ...c, parts: [{ text: `${prompt}\n\n---\n\n` }, ...c.parts] }
+      : c))
+    return JSON.stringify({ contents: folded, generationConfig: { temperature: 0.5, maxOutputTokens: 8192 } })
   }
+  return JSON.stringify({
+    systemInstruction: { parts: [{ text: prompt }] },
+    contents,
+    generationConfig: { temperature: 0.5, maxOutputTokens: 8192 },
+  })
+}
 
+async function tryModel(model, signal, { emit, env, contents }) {
+  const method = emit ? 'streamGenerateContent?alt=sse' : 'generateContent'
+  const upstream = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:${method}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-goog-api-key': env.GEMINI_API_KEY },
+      body: buildBody(model, contents),
+      signal,
+    },
+  )
+  if (!upstream.ok) throw Object.assign(new Error(`status ${upstream.status}`), { status: upstream.status })
+  if (emit) {
+    const chunks = geminiChunks(upstream.body)
+    const first = await chunks.next()
+    if (first.done) throw new Error('empty')
+    return { text: first.value, model, chunks }
+  }
+  const { text, finished } = candidateReply(await upstream.json())
+  if (!finished || !text.trim()) throw new Error('Gemini 回复未完成')
+  return { text, model }
+}
+
+// 一次最多试三个候选。第一个给出正文的继续，其余立即取消。
+async function race(context, models, timeoutMs) {
+  const { signal, emit, failures } = context
+  const scope = createRequestScope(signal, timeoutMs)
+  const attempts = models.map(() => createRequestScope(scope.signal, timeoutMs))
+  try {
+    const win = await scope.run(() => Promise.any(models.map((model, i) => tryModel(model, attempts[i].signal, context))))
+    attempts.forEach((attempt, i) => { if (models[i] !== win.model) attempt.close() })
+    if (win.chunks) {
+      emit({ delta: win.text })
+      await scope.run(async () => {
+        for await (const delta of win.chunks) { win.text += delta; emit({ delta }) }
+      })
+    }
+    return { text: win.text, model: win.model }
+  } catch (error) {
+    emit?.({ reset: true })
+    failures.push(...(error.errors || [error]))
+    return null
+  } finally {
+    attempts.forEach(attempt => attempt.close())
+    scope.close()
+  }
+}
+
+export async function geminiChat(contents, env, signal, origin, emit) {
   let chatModels
   try { chatModels = await getChatModels(env, signal) } catch {
     return json({ error: '请求已取消。' }, 499, origin)
   }
 
   const failures = []
-  const tryModel = async (model, signal) => {
-    const method = emit ? 'streamGenerateContent?alt=sse' : 'generateContent'
-    const upstream = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:${method}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-goog-api-key': env.GEMINI_API_KEY },
-        body: buildBody(model),
-        signal,
-      },
-    )
-    if (!upstream.ok) throw Object.assign(new Error(`status ${upstream.status}`), { status: upstream.status })
-    if (emit) {
-      const chunks = geminiChunks(upstream.body)
-      const first = await chunks.next()
-      if (first.done) throw new Error('empty')
-      return { text: first.value, model, chunks }
-    }
-    const { text, finished } = candidateReply(await upstream.json())
-    if (!finished || !text.trim()) throw new Error('Gemini 回复未完成')
-    return { text, model }
-  }
-
-  // 并发赛跑而非串行降级:被限流的模型往往不是秒回 429 而是挂满超时,
-  // 串行等三个就是一分钟(用户感知 = "AI 没反应")。同时发给前 3 个,
-  // 谁先给出正文用谁;全败再补第二梯队。
-  const race = async (models, timeoutMs) => {
-    const scope = createRequestScope(signal, timeoutMs)
-    const attempts = models.map(() => createRequestScope(scope.signal, timeoutMs))
-    try {
-      const win = await scope.run(() => Promise.any(models.map((model, i) => tryModel(model, attempts[i].signal))))
-      attempts.forEach((attempt, i) => { if (models[i] !== win.model) attempt.close() })
-      if (win.chunks) {
-        emit({ delta: win.text })
-        await scope.run(async () => {
-          for await (const delta of win.chunks) { win.text += delta; emit({ delta }) }
-        })
-      }
-      return { text: win.text, model: win.model }
-    } catch (error) {
-      emit?.({ reset: true })
-      failures.push(...(error.errors || [error]))
-      return null
-    } finally {
-      attempts.forEach(attempt => attempt.close())
-      scope.close()
-    }
-  }
-
-  let win = await race(chatModels.slice(0, 3), 18000)
+  const context = { env, signal, emit, contents, failures }
+  let win = await race(context, chatModels.slice(0, 3), 18000)
   if (signal.aborted) return json({ error: '请求已取消。' }, 499, origin)
-  if (!win && chatModels.length > 3) win = await race(chatModels.slice(3, 6), 15000)
+  if (!win && chatModels.length > 3) win = await race(context, chatModels.slice(3, 6), 15000)
   if (signal.aborted) return json({ error: '请求已取消。' }, 499, origin)
   if (win) return json(win, 200, origin)
 

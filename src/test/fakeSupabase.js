@@ -9,12 +9,12 @@ export function fakeSupabase(initial = []) {
     loseNextWriteResponse() { loseResponse = true },
     from(table) {
       const filters = [], orders = []
-      let action = 'select', payload, columns, limit = Infinity
+      let action = 'select', payload, columns, withCount, limit = Infinity
       const execute = async (single = false) => {
         calls.push({ table, action, filters, payload, columns })
         const matches = (row) => filters.every(([key, value, op]) => op === 'gt' ? row[key] > value : op === 'lte' ? row[key] <= value : row[key] === value)
         if (action !== 'select') client.beforeWrite?.()
-        let data
+        let data, count
         if (action === 'insert') {
           const additions = Array.isArray(payload) ? payload : [payload]
           if (table === 'lecture_answers' && additions.some((r) => rows.some((x) => x.user_id === r.user_id && x.day === r.day))) {
@@ -35,16 +35,18 @@ export function fakeSupabase(initial = []) {
               if (cmp) return ascending ? cmp : -cmp
             }
             return 0
-          }).slice(0, Math.min(limit, client.pageLimit))
+          })
+          if (withCount) count = data.length
+          data = data.slice(0, Math.min(limit, client.pageLimit))
         }
         if (action !== 'select' && loseResponse) {
           loseResponse = false
           return { data: null, error: { message: 'response lost after commit' } }
         }
-        return { data: structuredClone(single ? data[0] || null : data), error: null }
+        return { count, data: structuredClone(single ? data[0] || null : data), error: null }
       }
       const query = {
-        select: (value) => { columns = value; return query },
+        select: (value, options) => { columns = value; withCount = options?.count === 'exact'; return query },
         abortSignal: () => query,
         eq: (key, value) => { filters.push([key, value]); return query },
         gt: (key, value) => { filters.push([key, value, 'gt']); return query },

@@ -39,7 +39,13 @@ export async function requestSol({ env, userId, signal, input, tools = [], instr
   }
   if (!result) throw new Error('Responses 连接中断')
   const output = result.output || []
-  await settleUsage(env, ticket, result.usage, output.filter(item => item.type === 'web_search_call').length)
+  try {
+    const searches = output.filter(item => item.type === 'web_search_call').length
+    await settleUsage(env, ticket, result.usage, searches)
+  } catch {
+    // 已有预留记录。结算失败时按预留金额统计，不为同一题再请求一次回答。
+    console.warn('用量结算未确认，保留原先预留的额度。')
+  }
   if (result.status !== 'completed') throw new Error('回复未完成')
   if (requireSearch && !output.some(item => item.type === 'web_search_call' && item.status === 'completed')) {
     throw new Error('联网搜索未完成')

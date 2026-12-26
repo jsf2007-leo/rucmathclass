@@ -199,6 +199,8 @@
   font-variation-settings: "opsz" 96;
   color: var(--mag-ink);
 }
+/* 小屏仍需在两边留出边距，避免 Réinitialisation 的末尾被裁掉。 */
+.lgn-reset-title { font-size: min(44px, 15vw - 12px); }
 .lgn-summary { margin: 0; font-size: 15px; color: var(--mag-muted); }
 .lgn-dest { display: flex; justify-content: center; gap: 34px; margin-top: 10px; }
 

@@ -74,6 +74,20 @@ async function prepareDay(slot, plan, titles, dir, model) {
   check(saveNew(final, article))
 }
 
+// 并发写稿共用同一个迭代器，每篇只分配一次。
+async function prepareArticles(queue, plan, titles, dir, model) {
+  let failed = 0
+  for (const slot of queue) {
+    try {
+      await prepareDay(slot, plan, titles, dir, model)
+    } catch (error) {
+      failed++
+      console.error(slot.date + ' 写稿失败，' + error.message)
+    }
+  }
+  return failed
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     start: { type: 'string' }, days: { type: 'string', default: '30' },
@@ -101,17 +115,10 @@ async function main() {
     (value) => checkPlan(value, slots), '排题材')
 
   const queue = plan.days.values()
-  let failed = 0
-  async function work() {
-    for (const slot of queue) {
-      try { await prepareDay(slot, plan, titles, dir, model) }
-      catch (error) {
-        failed++
-        console.error(`${slot.date}：${error.message}`)
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, slots.length) }, work))
+  const workers = Math.min(concurrency, slots.length)
+  const results = await Promise.all(Array.from({ length: workers }, () =>
+    prepareArticles(queue, plan, titles, dir, model)))
+  const failed = results.reduce((total, n) => total + n, 0)
   if (failed) throw new Error(`${failed} 篇未完成。`)
   console.log(`${readBatch(dir).length} 篇通过检查，可核对 days/ 中的定稿。`)
 }

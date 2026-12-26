@@ -17,6 +17,8 @@ it('慢请求期间立刻给出静态稿，多个页面共用一次请求', asyn
   release(Response.json(remote))
   expect(await first).toEqual(remote)
   expect(currentDaily(date)).toEqual(remote)
+  fetch.mockRejectedValueOnce(new Error('offline'))
+  expect(await fetchDaily(date)).toEqual(remote)
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 

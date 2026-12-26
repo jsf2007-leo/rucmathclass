@@ -20,7 +20,7 @@ function fixture(overrides = {}) {
   const build = { files: { 'assets/app.js': 'hash' }, directory: '/site/.cache/checked/dist', health: { buildTime: '2026-10-05T04:00:00Z' }, receipt: { identity: { sourceDigest: 'source' }, artifactDigest: 'artifact', builtFrom: COMMIT, checkedAt: '2026-10-05T04:00:00Z' } }
   const config = {
     root: '/site', mode: '--check', env: {},
-    run: vi.fn(async (command, args) => { commands.push([command, ...args]); return command === 'git' ? results[args.join(' ')] || '' : command === 'ssh' ? '{"app":"MathClassWebsite"}' : '' }),
+    run: vi.fn(async (command, args) => { commands.push([command, ...args]); return command === 'git' ? results[args.join(' ')] || '' : command === 'ssh' && args.at(-1).startsWith('cat ') ? '{"app":"MathClassWebsite"}' : '' }),
     isFile: async () => true,
     getCheckedBuild: vi.fn(async () => build), confirmBuild: vi.fn(async () => {}),
     beginRecord: vi.fn(async (initial) => { records.push(initial); return { path: '/record.json', update: async (patch) => records.push(patch) } }),
@@ -95,7 +95,6 @@ describe('班级站发布', () => {
     publish(); config.env.MATHCLASS_DEPLOY_SSH_KEY = "/keys/John's private key"
     await deploySite(config)
     const transfers = commands.filter(([name]) => name !== 'git')
-    expect(transfers).toHaveLength(6)
     expect(transfers[0][0]).toBe('ssh')
     expect(transfers[0].at(-1)).toBe("cat '/var/www/MathClassWebsite/dist/health.json'")
     expect(records).toContainEqual(expect.objectContaining({ sshTarget: {
@@ -107,7 +106,9 @@ describe('班级站发布', () => {
     expect(rsync[rsync.indexOf('-e') + 1]).toContain("'/keys/John'\\''s private key'")
     expect(rsync.slice(-2)).toEqual(['/site/.cache/checked/dist/', 'site@example.invalid:/var/www/MathClassWebsite/dist/'])
     expect(transfers[3].at(-2)).toBe('/site/.cache/checked/dist/index.html')
-    expect(transfers[5]).toContain('-rclni')
+    expect(rsync).not.toContain('--delete')
+    expect(rsync).toContain('--exclude=/health.json')
+    expect(transfers.at(-2)).toContain('-rclni')
     expect(config.live.verify).toHaveBeenCalledOnce()
     expect(records.at(-1)).toMatchObject({ result: 'success', phase: 'complete' })
     expect(JSON.stringify(records)).not.toContain('private key')
@@ -153,7 +154,7 @@ it.each(['', 'broken', '{}', '{"app":"other-site"}'])('refuses a mismatched SSH 
   expect(records.at(-1)).toMatchObject({ phase: 'identity', result: 'failed' })
 })
 
-it('copies changed bytes before switching the entry and ages retired chunks from cutover', async () => {
+it('发布中断后仍能核实上一版，首页切换后才清理旧图片，旧脚本再保留七天', async () => {
   const root = await mkdtemp(join(tmpdir(), 'assets-'))
   const source = join(root, 'new'), target = join(root, 'served')
   const old = new Date(Date.now() - 30 * 86400000)
@@ -163,13 +164,21 @@ it('copies changed bytes before switching the entry and ages retired chunks from
       await writeFile(join(dir, 'photo.webp'), dir === source ? 'new!' : 'old!')
       await utimes(join(dir, 'photo.webp'), old, old)
     }
+    const oldHealth = { app: 'MathClassWebsite', buildTime: '2026-12-01T00:00:00Z' }
+    const newHealth = { ...oldHealth, buildTime: '2026-12-26T00:00:00Z' }
+    const health = join(target, 'health.json')
+    await writeFile(health, JSON.stringify(oldHealth))
+    await writeFile(join(source, 'health.json'), JSON.stringify(newHealth))
+    const oldPhoto = join(target, 'old-only.webp')
+    await writeFile(oldPhoto, 'original')
     await writeFile(join(source, 'assets/new.js'), 'new module')
     await writeFile(join(source, 'index.html'), 'new entry')
     await writeFile(join(target, 'index.html'), 'old entry')
     await writeFile(join(target, 'assets/old.js'), 'old module')
     await utimes(join(target, 'assets/old.js'), old, old)
-    const { config, publish } = fixture()
+    const { config, publish, records } = fixture()
     publish()
+    config.live.before = async () => JSON.parse(await readFile(health, 'utf8'))
     const build = await config.getCheckedBuild()
     build.directory = source
     const original = config.run
@@ -184,19 +193,29 @@ it('copies changed bytes before switching the entry and ages retired chunks from
         expect(await readFile(join(target, 'assets/new.js'), 'utf8')).toBe('new module')
         expect(await readFile(join(target, 'photo.webp'), 'utf8')).toBe('new!')
         entriesAtUpload.push(await readFile(join(target, 'index.html'), 'utf8'))
+        if (entriesAtUpload.length === 1) throw new Error('首页传输中断')
       }
       const transport = args.indexOf('-e')
       return execFileSync('rsync', [...args.slice(0, transport), args.at(-2), target + '/'], { encoding: 'utf8' })
     }
     build.files = { 'assets/new.js': 'hash' }
+    await expect(deploySite(config)).rejects.toThrow('首页传输中断')
+    expect(await config.live.before()).toEqual(oldHealth)
+    expect(await readFile(oldPhoto, 'utf8')).toBe('original')
+    config.live.verify.mockRejectedValueOnce(new Error('验收中断'))
+    await expect(deploySite(config)).rejects.toThrow('验收中断')
+    expect(await config.live.before()).toEqual(newHealth)
+    await expect(readFile(oldPhoto)).rejects.toHaveProperty('code', 'ENOENT')
     await deploySite(config)
-    expect(entriesAtUpload).toEqual(['old entry'])
+    expect(entriesAtUpload).toEqual(['old entry', 'old entry', 'new entry'])
+    expect(records.findLast(row => row.previous).previous).toMatchObject(oldHealth)
     expect(await readFile(join(target, 'index.html'), 'utf8')).toBe('new entry')
     expect(await readFile(join(target, 'assets/old.js'), 'utf8')).toBe('old module')
     const mark = join(target, '.asset-retirement/assets/old.js')
     const recent = new Date(Date.now() - 6.9 * 86400000)
     await utimes(mark, recent, recent)
     await deploySite(config)
+    expect(records.findLast(row => row.previous).previous).toMatchObject(newHealth)
     expect(await readFile(join(target, 'assets/old.js'), 'utf8')).toBe('old module')
     await utimes(mark, old, old)
     await deploySite(config)

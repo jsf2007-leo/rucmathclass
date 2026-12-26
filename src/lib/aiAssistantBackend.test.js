@@ -27,7 +27,8 @@ describe('assistant history repository', () => {
     harness.client = fakeSupabase(Array.from({ length: 250 }, (_, id) => ({
       id, user_id: 'u1', role: id % 2 ? 'model' : 'user', content: `${id}`, created_at: '2026-09-26T10:00:00Z',
     })).concat([{ id: 999, user_id: 'u2', role: 'user', content: 'private', created_at: '2026-09-27T10:00:00Z' }]))
-    const { messages } = await fetchMessages('u1')
+    const { messages, total } = await fetchMessages('u1')
+    expect(total).toBe(250)
     expect(messages).toHaveLength(200)
     expect(messages[0].content).toBe('50')
     expect(messages.at(-1).content).toBe('249')
@@ -125,7 +126,10 @@ it.each(['legacy', 'thread'])('flags partial history and keeps the full answer o
   expect(thread.getSnapshot().messages.at(-1).content).toBe(reply)
   expect(thread.getSnapshot().notice).toBe('历史记录只保存了这条回答的一部分。')
   const reopened = await fetchMessages('reader', 200, id)
-  expect(reopened.messages.find(message => message.role === 'model').content).toBe('文'.repeat(19999))
+  const partial = reopened.messages.find(message => message.role === 'model').content
+  expect(partial).toContain('只保存了这条回答的一部分')
+  expect(partial).not.toContain('�')
+  expect(partial.length).toBeLessThanOrEqual(20000)
   archive.dispose()
 })
 
@@ -135,6 +139,7 @@ it('saves exactly 20,000 text units and reports whether any of the answer was lo
     const prefix = '文'.repeat(20000)
     const saved = await saveTurn('reader', { content: '问题' }, { content: prefix + suffix })
     expect(saved.truncated).toBe(Boolean(suffix))
-    expect(harness.client.rows[1].content).toBe(prefix)
+    expect(harness.client.rows[1].content).toHaveLength(20000)
+    if (!suffix) expect(harness.client.rows[1].content).toBe(prefix)
   }
 })

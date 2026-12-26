@@ -9,13 +9,12 @@ workers_dev = false
 [vars]
 TTS_VOICE = "Kore"
 
-# 路由:生产域名下的 /api/chat 绑到本 Worker(同域,前端同源调用)。
-# 静态站其余路径仍由源站提供，聊天和语音请求走 Worker。
+# 两个网址都要接入后台，否则缺少规则的网址只会收到网站首页。
+# 语音请求含有查询参数，两个网址都须保留 speak 后的通配符。
 [[routes]]
 pattern = "rucmathclass.com/api/chat"
 zone_name = "rucmathclass.com"
 
-# 带通配符,否则 ?text=… 的请求不会匹配路由(会漏到源站)。
 [[routes]]
 pattern = "rucmathclass.com/api/speak*"
 zone_name = "rucmathclass.com"
@@ -30,6 +29,26 @@ zone_name = "rucmathclass.com"
 
 [[routes]]
 pattern = "rucmathclass.com/api/resources"
+zone_name = "rucmathclass.com"
+
+[[routes]]
+pattern = "www.rucmathclass.com/api/chat"
+zone_name = "rucmathclass.com"
+
+[[routes]]
+pattern = "www.rucmathclass.com/api/speak*"
+zone_name = "rucmathclass.com"
+
+[[routes]]
+pattern = "www.rucmathclass.com/api/lecture*"
+zone_name = "rucmathclass.com"
+
+[[routes]]
+pattern = "www.rucmathclass.com/api/daily/*"
+zone_name = "rucmathclass.com"
+
+[[routes]]
+pattern = "www.rucmathclass.com/api/resources"
 zone_name = "rucmathclass.com"
 
 [triggers]

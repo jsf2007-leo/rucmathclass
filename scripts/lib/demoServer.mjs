@@ -56,6 +56,7 @@ export async function startDemo({ root = projectRoot, scene: sceneName = 'home',
             }
             const result = fixture.handle({ url: req.url, method: req.method, headers: req.headers, body: body ? JSON.parse(body) : {} })
             res.statusCode = result.status
+            for (const [key, value] of Object.entries(result.headers || {})) res.setHeader(key, value)
             res.setHeader('Content-Type', 'application/json; charset=utf-8')
             res.end(result.status === 204 ? undefined : JSON.stringify(result.json))
           } catch {

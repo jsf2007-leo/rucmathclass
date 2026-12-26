@@ -8,6 +8,7 @@ export function currentDaily(date) {
 }
 
 export function fetchDaily(date) {
+  if (latest?.date === date) return Promise.resolve(latest)
   if (pending?.date === date) return pending.work
   const work = withRequestDeadline(async (signal) => {
     const response = await fetch('/api/daily/' + date, { signal })

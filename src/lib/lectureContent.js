@@ -40,8 +40,15 @@ function pointProblems(points, where) {
   ])
 }
 
-/** 返回问题清单；空数组表示可以入库。 */
-export function lectureProblems(day) {
+// 忽略法语排版中的空格、引号和句末标点，保留小数点、负号等可能影响答案的符号。
+export function lectureText(text) {
+  return typeof text === 'string' ? text.normalize('NFC').trim()
+    .replace(/[’‘]/g, "'").replace(/[«»“”]/g, '"')
+    .replace(/\s+/gu, ' ').replace(/ +([,.;:!?])/gu, '$1')
+    .replace(/[.!?…]+$/u, '') : ''
+}
+
+export function lectureProblems(day, { published = false } = {}) {
   const problems = []
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day?.date || '')) problems.push('日期格式不对')
   if (!['B1', 'B2', 'C1'].includes(day?.level)) problems.push('难度须为 B1、B2 或 C1')
@@ -65,6 +72,9 @@ export function lectureProblems(day) {
       problems.push(...textProblems(option?.key, `${where}选项键`), ...textProblems(option?.text, `${where}选项`))
       if (option?.key?.length > 8) problems.push(`${where}：选项键过长`)
     }
+    // 只在入库前检查新稿，老文章即使有重复选项也应能继续阅读。
+    const choices = options.map(option => lectureText(option?.text))
+    if (!published && new Set(choices).size !== choices.length) problems.push(where + '的选项内容重复')
     if (new Set(keys).size !== keys.length) problems.push(`${where}：选项键重复`)
     if (keys.length < 2) problems.push(`${where}：选项不足`)
     if (!keys.includes(question?.answer)) problems.push(`${where}：答案不在选项里`)

@@ -124,7 +124,7 @@ function Conversations({ userId, onHome }) {
   const history = useAssistantArchive(userId)
   const { archive, entries, deletions, mode, error } = history
   const draft = id === 'new'
-  const draftId = useMemo(() => draft ? crypto.randomUUID() : null, [draft])
+  const draftId = useMemo(() => draft ? archive.newThreadId() : null, [archive, draft])
   const single = mode && mode !== 'official'
   const threadId = single ? LEGACY_ID : draft ? draftId : id
   const listLink = (
@@ -167,7 +167,7 @@ export default function Assistant() {
       <PageNav onBack={goHome} />
       <div className="cor-gate">
         {loading || error ? <AuthStatus className="page-notice" /> : <>
-          <p className="page-notice">登录后即可使用班级 AI 助手 —— 双语数学答疑,可拍题问图。</p>
+          <p className="page-notice">登录后可以问数学和法语，也能拍照发题。</p>
           <Link className="text-action" to="/login" state={{ returnTo: locationPath(location), gateKey: location.key }}>Connexion&nbsp;&nbsp;→</Link>
         </>}
       </div>

@@ -13,7 +13,7 @@ import { flipNavigation, locationPath } from '../lib/flipNav'
 
 const OTP_RESEND_SECONDS = 60
 
-// 刊头随模式换法语单词——注册页的大标题不能还是 Connexion(登录)。
+// 标题随当前登录方式变化。
 const TITLES = {
   login: 'Connexion',
   signup: 'Inscription',
@@ -52,7 +52,7 @@ const COPY = {
 const ERRORS = {
   realNameRequired: '请填写真实姓名。',
   nicknameRequired: '请填写昵称。',
-  passwordTooShort: '密码至少需要 6 位字符。',
+  passwordTooShort: '密码至少要有 6 个字符。',
   passwordMismatch: '两次输入的密码不一致。',
   emailRequired: '请输入邮箱地址。',
   otpCodeRequired: '请输入邮箱收到的 6 位验证码。',
@@ -65,7 +65,9 @@ export default function Login({ visit }) {
   const returnTo = loginReturnPath(location.state?.returnTo)
   const fromGate = returnTo && action === 'PUSH' && previous &&
     previous.key === location.state?.gateKey && locationPath(previous) === returnTo
-  const aux = new URLSearchParams(location.search).get('aux') === '1'
+  const params = new URLSearchParams(location.search)
+  const aux = params.get('aux') === '1'
+  const forgot = params.get('mode') === 'forgot'
   const returned = useRef(null)
   useLayoutEffect(() => {
     if (!returnTo || !user || loading || error || returned.current === location) return
@@ -81,16 +83,15 @@ export default function Login({ visit }) {
       navigate(-1)
     } else if (!returnTo) flipNavigation.mark('/login', '/')
   }
-  const formKey = (aux ? 'aux-' : '') + (returnTo ? 'gate' : user?.id || 'guest')
-  return <LoginForm key={formKey} aux={aux} returnTo={returnTo} onBack={back} />
+  const formKey = (forgot ? 'forgot-' : aux ? 'aux-' : '') + (returnTo ? 'gate' : user?.id || 'guest')
+  return <LoginForm key={formKey} aux={aux} forgot={forgot} returnTo={returnTo} onBack={back} />
 }
 
-function LoginForm({ aux, returnTo, onBack }) {
+function LoginForm({ aux, forgot, returnTo, onBack }) {
   const { user, loading: sessionLoading, error: sessionError, isAuthEnabled, signOut, signingOut, signOutError } = useAuth()
   const requestRef = useRef(false)
-  // aux=1:从杂志撕开屏(它本身就是登录)跳来,本页只承担登录做不了的三件事:
-  // 注册 / 验证码 / 找回密码,默认落注册;直接访问 /login 仍是完整四页签。
-  const [mode, setMode] = useState(() => (aux ? 'signup' : 'login'))
+  // 从首页的登录表单进来时，只列注册、验证码和找回密码。失效链接直接进入找回密码。
+  const [mode, setMode] = useState(forgot ? 'forgot' : aux ? 'signup' : 'login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -98,8 +99,7 @@ function LoginForm({ aux, returnTo, onBack }) {
   const [realName, setRealName] = useState('')
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState(null)
-  // OTP (email verification code) flow: otpSent gates the two steps
-  // (request code → verify code); resendCountdown throttles re-requests.
+  // 发出验证码后保留已填的邮箱，直到切换登录方式。
   const [otpSent, setOtpSent] = useState(false)
   const [otpCode, setOtpCode] = useState('')
   const [resendCountdown, setResendCountdown] = useState(0)
@@ -107,8 +107,6 @@ function LoginForm({ aux, returnTo, onBack }) {
   const { form, measure } = useLoginFieldMotion(mode)
   const copy = COPY[mode]
 
-  // Tick the resend countdown down once per second; the timer is re-scheduled
-  // on each change and cleared on unmount so it never fires detached.
   useEffect(() => {
     if (resendCountdown <= 0) {
       return undefined
@@ -117,11 +115,10 @@ function LoginForm({ aux, returnTo, onBack }) {
     return () => clearTimeout(id)
   }, [resendCountdown])
 
-  // Switch tab and clear transient OTP state so a half-finished code flow
-  // never leaks into another mode.
+  // 再点当前页签时，保留已填的验证码和倒计时。
   const switchMode = (next) => {
-    if (requestRef.current) return
-    if (mode !== next) measure()
+    if (requestRef.current || mode === next) return
+    measure()
     setMode(next)
     setMessage(null)
     setOtpSent(false)
@@ -194,7 +191,7 @@ function LoginForm({ aux, returnTo, onBack }) {
           setResendCountdown(OTP_RESEND_SECONDS)
           setMessage({
             type: 'success',
-            text: '验证码已发送,请查收邮箱并在下方输入。',
+            text: '请填写邮件里的 6 位验证码。',
           })
           return
         }
@@ -214,7 +211,7 @@ function LoginForm({ aux, returnTo, onBack }) {
       await requestPasswordReset(email, window.location.origin)
       setMessage({
         type: 'success',
-        text: '重置链接已发送,请检查邮箱。',
+        text: '请打开邮件里的链接，重新设置密码。',
       })
     } catch (error) {
       setMessage({ type: 'error', text: authErrorMessage(error) })
@@ -230,8 +227,7 @@ function LoginForm({ aux, returnTo, onBack }) {
         : (loading ? copy.submitting : copy.submit))
     : (loading ? copy.submitting : copy.submit)
 
-  // ── after a successful sign-in: where to? ──
-  if (!returnTo && user && !sessionLoading && !sessionError) {
+  if (!returnTo && !(forgot && mode === 'forgot') && user && !sessionLoading && !sessionError) {
     return (
       <article className="page-column login-page lgn" data-page-ready={!sessionLoading}>
         <header className="lgn-masthead">
@@ -254,7 +250,9 @@ function LoginForm({ aux, returnTo, onBack }) {
     <article className="page-column login-page lgn lgn-with-nav lgn-modes" data-page-ready={!sessionLoading}>
       <PageNav to={returnTo || '/'} label={returnTo ? '← Correspondance' : '← Accueil'} onBack={onBack} />
       <header className="lgn-masthead">
-        <h1 className="lgn-title" lang="fr">{TITLES[mode]}</h1>
+        <h1 className={mode === 'forgot' ? 'lgn-title lgn-reset-title' : 'lgn-title'} lang="fr">
+          {TITLES[mode]}
+        </h1>
         <p className="lgn-summary">
           <span aria-hidden="true">{COPY.login.summary}</span>
           {copy.summary && <span>{copy.summary}</span>}

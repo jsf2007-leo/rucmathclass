@@ -97,7 +97,7 @@ describe('assistant conversation lifecycle', () => {
     const { conversation } = setup({ saveTurn: async () => { throw new Error('offline') } })
     await conversation.initialize()
     expect(await conversation.send('question')).toBe(true)
-    expect(conversation.getSnapshot()).toMatchObject({ busy: false, notice: expect.stringContaining('保存未确认') })
+    expect(conversation.getSnapshot()).toMatchObject({ busy: false, notice: expect.stringContaining('未确认保存') })
     expect(conversation.getSnapshot().messages).toHaveLength(2)
     expect(await conversation.clear()).toBe(false)
     expect(conversation.getSnapshot().error).toContain('核对历史')

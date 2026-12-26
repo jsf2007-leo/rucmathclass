@@ -68,3 +68,10 @@ d^2
     expect(mathCount(html)).toBe(1)
   })
 })
+
+it('重开旧回答时，公式和行末的出处各自成段', () => {
+  const html = render('$$\nx^2\n$$ [1](<https://example.org/book>)')
+  expect(mathCount(html)).toBe(1)
+  expect(html).toContain('参考资料')
+  expect(html).toContain('href="https://example.org/book"')
+})

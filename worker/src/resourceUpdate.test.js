@@ -111,6 +111,7 @@ it('retains eight full editions, supports consecutive rollbacks and refuses a st
     editions.push(items)
   }
   expect((await kv.list({ prefix: 'resources:backup:' })).keys).toHaveLength(8)
+  const last = state.revision
   expect((await rollbackResources(kv)).items).toEqual(editions[8])
   expect((await rollbackResources(kv)).items).toEqual(editions[7])
   await expect(publishResources(kv, first, seed, '2026-11-23')).rejects.toThrow('已变化')
@@ -118,6 +119,11 @@ it('retains eight full editions, supports consecutive rollbacks and refuses a st
   kv.put.mockRejectedValueOnce(new Error('写入留底失败'))
   await expect(rollbackResources(kv)).rejects.toThrow('写入留底失败')
   expect(await kv.get(catalogKey)).toEqual(current)
+  for (let index = 6; index >= 1; index--) {
+    expect((await rollbackResources(kv)).items).toEqual(editions[index])
+  }
+  await expect(rollbackResources(kv)).rejects.toThrow('没有更早')
+  expect((await rollbackResources(kv, last)).items).toEqual(editions[9])
 })
 
 it('falls back on a malformed or unavailable KV but never overwrites it with the seed', async () => {
@@ -140,13 +146,32 @@ it('rejects a subscription screen even when it returns HTTP 200', async () => {
   await expect(probeResource(seed[0])).rejects.toThrow('订阅')
 })
 
-it('can repair a broken green-book link without changing its identity or trusting the stale probe', async () => {
+it.each([['green-book', 'url'], ['su-analysis', 'url'], ['blitzstein-probability', 'textbookUrl']])(
+  '只修复已经失效的 %s 链接（%s），书目身份不变', async (id, field) => {
+    const env = { LECTURE: memory(), OPENAI_API_KEY: 'fixture' }
+    const book = seed.find(item => item.id === id)
+    const url = 'https://publisher.org/book/' + id
+    upstream({ ...weekly, repair: [{ id, field, url }] }, { approved: true }, book[field])
+    expect(await updateResources(env, time)).toBe('published')
+    expect((await readResources(env)).find(item => item.id === id)).toEqual({ ...book, [field]: url })
+  },
+)
+
+it('主链接正常，免费教材失效时也要报告', async () => {
   const env = { LECTURE: memory(), OPENAI_API_KEY: 'fixture' }
-  const green = seed.find(item => item.id === 'green-book')
-  const greenUrl = 'https://publisher.org/quantitative-finance-interviews'
-  upstream({ ...weekly, greenUrl }, { approved: true }, green.url)
-  expect(await updateResources(env, time)).toBe('published')
-  expect((await readResources(env)).find(item => item.id === green.id)).toEqual({ ...green, url: greenUrl })
+  upstream(weekly, { approved: true }, seed.find(book => book.textbookUrl).textbookUrl)
+  expect(await updateResources(env, time)).toBe('failed-links')
+  expect(await env.LECTURE.get(catalogKey)).toBeNull()
+})
+
+it('当前书目无法使用时指定完好版本，保留损坏的原件', async () => {
+  const kv = memory()
+  await publishResources(kv, await resourceState(kv), seed, 'week-1')
+  await kv.put(catalogKey, '{"items":null}')
+  await expect(rollbackResources(kv, 'missing')).rejects.toThrow('留底')
+  expect(await kv.get(catalogKey)).toEqual({ items: null })
+  expect((await rollbackResources(kv, 'seed')).items).toEqual(seed)
+  expect(await kv.get('resources:damaged')).toEqual({ items: null })
 })
 
 it('reads and rolls back old snapshots, and searches subjects from the public edition', async () => {
@@ -170,7 +195,7 @@ it.each(['这门课介绍实分析。', '', undefined])('requires a subject for 
   expect(() => applyProposal(seed, { remove: [seed[0].id], add: [{ ...newItem(0), subject }] })).toThrow('学科名')
 })
 
-it('finishes cleanup of the same rollback after a backup deletion fails', async () => {
+it('已经恢复但清理未完成时，重试不会再退一版', async () => {
   const kv = memory()
   let state = await resourceState(kv)
   for (let week = 1; week <= 8; week++) {
@@ -179,12 +204,20 @@ it('finishes cleanup of the same rollback after a backup deletion fails', async 
   }
   const remove = kv.delete
   kv.delete = vi.fn(remove).mockRejectedValueOnce(Error('cleanup failed'))
-  await expect(rollbackResources(kv)).rejects.toThrow('cleanup failed')
+  const published = await publishResources(kv, state, seed, 'week-9')
+  expect(published.cleanupPending).toBe(true)
+  expect((await resourceState(kv)).revision).toBe(published.revision)
+  const next = await publishResources(kv, published, seed, 'week-10')
+  expect(next.cleanupPending).toBeUndefined()
+  expect((await kv.list({ prefix: 'resources:backup:' })).keys).toHaveLength(8)
+  kv.delete.mockRejectedValueOnce(Error('cleanup failed'))
+  expect((await rollbackResources(kv)).cleanupPending).toBe(true)
   const restored = await resourceState(kv)
-  expect(restored.items[0].title).toBe('Version 7')
+  expect(restored.items).toEqual(seed)
+  await expect(rollbackResources(kv, 'different')).rejects.toThrow('上次已恢复另一版')
   expect(await rollbackResources(kv)).toEqual(restored)
   expect((await kv.list({ prefix: 'resources:backup:' })).keys).toHaveLength(8)
-  expect((await rollbackResources(kv)).items[0].title).toBe('Version 6')
+  expect((await rollbackResources(kv)).items[0].title).toBe('Version 8')
 })
 
 it('confirms a lost final cleanup receipt without asking for a second rollback', async () => {

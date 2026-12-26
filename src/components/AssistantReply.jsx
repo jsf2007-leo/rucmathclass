@@ -68,8 +68,14 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   return renderer.renderToken(tokens, index, options)
 }
 
+// 旧版把编号链接接在最后一行。只重排末尾的引用，不改原文。
+function separateReferences(text) {
+  return text.replace(/(^|\n)(\$\$|\\\]|\x60{3,}|~{3,})((?: +\[\d+\]\(<https?:\/\/[^<>\s]+>\))+)\s*$/,
+    (_, start, marker, refs) => start + marker + '\n\n参考资料　' + refs.trim())
+}
+
 function AssistantReply({ text }) {
-  return <div className="cor-r-text" dangerouslySetInnerHTML={{ __html: markdown.render(text) }} />
+  return <div className="cor-r-text" dangerouslySetInnerHTML={{ __html: markdown.render(separateReferences(text)) }} />
 }
 
 export default memo(AssistantReply)

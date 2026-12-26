@@ -2,7 +2,9 @@ import { withRequestDeadline } from './requestDeadline'
 import { getAccessToken } from './authBackend'
 import { UserFacingError } from './userFacingError'
 
-const AI_ENDPOINT = import.meta.env.VITE_AI_ENDPOINT || 'https://rucmathclass.com/api/chat'
+// 正式网站从当前网址请求答疑。开发服务器没有答疑接口，默认使用主站。
+const AI_ENDPOINT = import.meta.env.VITE_AI_ENDPOINT ||
+  (import.meta.env.DEV ? 'https://rucmathclass.com/api/chat' : '/api/chat')
 const MAX_CONTEXT = 20
 const INVALID_CONTENT_MESSAGES = new Set([
   '图片格式无效，请重新选择图片。',
@@ -16,12 +18,13 @@ const HTTP_MESSAGES = {
   403: '当前账号暂时无法使用答疑，请稍后再试。',
   408: '内容上传超时，请检查网络后重试。',
   413: '发送的内容过大，请减少文字或图片后重试。',
+  424: '暂时无法核对班级网站上的资料，请稍后再试。',
   429: '请求太频繁，请稍后再试。',
   499: '请求已取消。',
 }
 
 export async function requestAssistant(messages, { signal, userId, onPartial } = {}) {
-  // A complete recent turn starts with a user message, including for Gemma.
+  // 从一条完整的问题开始，避免把上轮回答当成新问题。
   const context = messages.slice(-MAX_CONTEXT)
   while (context.length && context[0].role !== 'user') context.shift()
   const body = { messages: context.map((message) => ({
@@ -49,7 +52,7 @@ export async function requestAssistant(messages, { signal, userId, onPartial } =
     if (!text) throw new UserFacingError('没有收到有效回复，请重试。')
     return { role: 'model', content: text }
   }, { signal, timeoutMs: 130000 }).catch((error) => {
-    if (error.name === 'AbortError' && !signal?.aborted) throw new UserFacingError('等待回复超时，请重试。问题和图片仍保留在输入区。')
+    if (error.name === 'AbortError' && !signal?.aborted) throw new UserFacingError('等待回复超时，请核对问题和图片后重试。')
     throw error
   })
 }

@@ -2,7 +2,7 @@ import { Component, createRef } from 'react'
 import { connexionHalves } from '../lib/connexionTransition'
 import { pageMotion } from '../lib/pageMotion'
 import { paperSnapshot } from '../lib/paperSnapshot'
-import { watchPaperFonts } from '../lib/paperFonts'
+import { PaperFonts } from '../lib/paperFonts'
 
 const detailBody = '.lec-stack, .cor-body'
 
@@ -10,9 +10,8 @@ const detailBody = '.lec-stack, .cor-body'
 export default class PageTransition extends Component {
   current = createRef()
   sheet = createRef()
-  stop = () => {}
 
-  componentDidMount() { this.fonts = watchPaperFonts(this.current.current) }
+  componentDidMount() { this.fonts = new PaperFonts(this.current.current) }
 
   getSnapshotBeforeUpdate(previous) {
     const motion = pageMotion(previous, this.props)
@@ -33,73 +32,97 @@ export default class PageTransition extends Component {
 
   componentDidUpdate(previous, _, snapshot) {
     if (previous.visit === this.props.visit && previous.userId === this.props.userId && !snapshot) return
-    this.stop()
+    this.turn?.stop()
     this.fonts.refresh()
     if (!snapshot) return
-    const { motion, place, top } = snapshot
-    const current = this.current.current
-    const sheet = this.sheet.current
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-    if (media.matches && current.dataset.paperVisible === 'true') return
-    const copy = place(sheet)
-    sheet.style.top = Math.min(0, top) + 'px'
-    const stage = current.parentElement
-    stage.dataset.motion = motion
-    stage.classList.add('paper-wait')
-    let animated
-    const observer = new MutationObserver(start)
-    const stop = () => {
-      observer.disconnect()
-      media.removeEventListener('change', stop)
-      animated?.removeEventListener('animationend', ended)
-      animated?.removeEventListener('animationcancel', ended)
-      animated?.classList.remove(motion)
-      stage.classList.remove('paper-wait')
-      delete stage.dataset.motion
-      sheet.replaceChildren()
-      this.stop = () => {}
-    }
-    const ended = (event) => { if (event.target === animated) stop() }
-    function start() {
-      if (current.dataset.paperVisible !== 'true') return
-      if (current.querySelector('.page-status[role="alert"]')) { stop(); return }
-      if (media.matches || motion === 'hold') { stop(); return }
-      observer.disconnect()
-      stage.classList.remove('paper-wait')
-      if (motion === 'connexion-open' || motion === 'connexion-close') {
-        const opening = motion === 'connexion-open'
-        const source = opening ? copy : current.firstElementChild
-        const halves = [opening ? copy : paperSnapshot(source)(sheet), paperSnapshot(source)(sheet)]
-        halves.forEach((half, index) => {
-          half.style.clipPath = connexionHalves[index].clipPath
-          half.style.setProperty('--half-open', connexionHalves[index].transform)
-          half.classList.add(motion)
-        })
-        animated = halves[1]
-      } else if (motion === 'lec-retract') animated = copy.querySelector(detailBody)
-      else if (motion === 'lec-rise') animated = current.querySelector(detailBody)
-      else animated = current.firstElementChild
-      if (!animated) { stop(); return }
-      animated.addEventListener('animationend', ended)
-      animated.addEventListener('animationcancel', ended)
-      animated.classList.add(motion)
-      if (snapshot.reverseAt) {
-        const retract = animated.getAnimations().find((animation) => animation.animationName === 'lecRise')
-        if (retract) retract.currentTime = snapshot.reverseAt
-      }
-    }
-    this.stop = stop
-    media.addEventListener('change', stop)
-    observer.observe(current, { attributes: true, attributeFilter: ['data-paper-visible'] })
-    start()
+    this.turn = new PaperTurn(this.current.current, this.sheet.current, snapshot)
   }
 
-  componentWillUnmount() { this.stop(); this.fonts.disconnect() }
+  componentWillUnmount() {
+    this.turn?.stop()
+    this.fonts.disconnect()
+  }
 
   render() {
     return <div className="paper-stage">
       <div ref={this.current} className="paper-current">{this.props.children}</div>
       <div ref={this.sheet} className="paper-copy" aria-hidden="true" inert="" />
     </div>
+  }
+}
+
+// 一次翻页只保留一份快照。内容就绪才开始动画，切换路由或用户中途关闭动画时立即清理。
+class PaperTurn {
+  constructor(current, sheet, snapshot) {
+    this.media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (this.media.matches && current.dataset.paperVisible === 'true') return
+    this.current = current
+    this.sheet = sheet
+    this.snapshot = snapshot
+    this.stage = current.parentElement
+    this.copy = snapshot.place(sheet)
+    sheet.style.top = Math.min(0, snapshot.top) + 'px'
+    this.stage.dataset.motion = snapshot.motion
+    this.stage.classList.add('paper-wait')
+    this.media.addEventListener('change', this.stop)
+    this.observer = new MutationObserver(this.start)
+    this.observer.observe(current, { attributes: true, attributeFilter: ['data-paper-visible'] })
+    this.start()
+  }
+
+  stop = () => {
+    if (!this.observer) return
+    this.observer.disconnect()
+    this.observer = null
+    this.media.removeEventListener('change', this.stop)
+    this.animated?.removeEventListener('animationend', this.ended)
+    this.animated?.removeEventListener('animationcancel', this.ended)
+    this.animated?.classList.remove(this.snapshot.motion)
+    this.stage.classList.remove('paper-wait')
+    delete this.stage.dataset.motion
+    this.sheet.replaceChildren()
+    this.copy = null
+    this.animated = null
+    this.snapshot = null
+  }
+
+  ended = event => {
+    if (event.target === this.animated) this.stop()
+  }
+
+  start = () => {
+    if (!this.observer || this.current.dataset.paperVisible !== 'true') return
+    const { motion, reverseAt } = this.snapshot
+    if (this.media.matches || motion === 'hold' || this.current.querySelector('.page-status[role="alert"]')) {
+      this.stop()
+      return
+    }
+    this.observer.disconnect()
+    this.stage.classList.remove('paper-wait')
+    const animated = this.animationTarget(motion)
+    if (!animated) return this.stop()
+    this.animated = animated
+    animated.addEventListener('animationend', this.ended)
+    animated.addEventListener('animationcancel', this.ended)
+    animated.classList.add(motion)
+    if (reverseAt) {
+      const retract = animated.getAnimations().find(animation => animation.animationName === 'lecRise')
+      if (retract) retract.currentTime = reverseAt
+    }
+  }
+
+  animationTarget(motion) {
+    if (motion === 'lec-retract') return this.copy.querySelector(detailBody)
+    if (motion === 'lec-rise') return this.current.querySelector(detailBody)
+    if (motion !== 'connexion-open' && motion !== 'connexion-close') return this.current.firstElementChild
+    const opening = motion === 'connexion-open'
+    const source = opening ? this.copy : this.current.firstElementChild
+    const halves = [opening ? this.copy : paperSnapshot(source)(this.sheet), paperSnapshot(source)(this.sheet)]
+    halves.forEach((half, index) => {
+      half.style.clipPath = connexionHalves[index].clipPath
+      half.style.setProperty('--half-open', connexionHalves[index].transform)
+      half.classList.add(motion)
+    })
+    return halves[1]
   }
 }

@@ -6,8 +6,8 @@ import { syncLectureDay } from '../lib/lectureAnswersBackend'
 
 // 登录当下就认领本机答案，从登录页离开前也能同步。
 export function useLectureAccount() {
-  const { user, loading } = useAuth()
-  const userId = loading ? undefined : user?.id || null
+  const { user, loading, error } = useAuth()
+  const userId = loading || error ? undefined : user?.id || null
   const account = useMemo(() => {
     let storage
     try { storage = window.localStorage } catch { /* 浏览器禁用存储时仍可用账号保存。 */ }

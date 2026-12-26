@@ -138,7 +138,12 @@ it('public GETs show published dates through Beijing today with CORS, pagination
   expect(await response.json()).toEqual(lectureSamples.map(lectureSummary))
   expect(response.headers.get('Cache-Control')).toBe('public, max-age=300')
   expect(response.headers.get('Access-Control-Allow-Origin')).toBe('https://www.rucmathclass.com')
-  expect(await (await read('/2026-11-20')).json()).toEqual(lectureSamples[2])
+  const published = await read('/2026-11-20')
+  expect(await published.json()).toEqual(lectureSamples[2])
+  expect(published.headers.get('Cache-Control')).toBe('no-store')
+  const edit = { ...lectureSamples[2], title: '标题勘误' }
+  await store(edit)
+  expect(await (await read('/2026-11-20')).json()).toEqual(edit)
   kv.get.mockClear()
   for (const path of ['/2026-11-21','/2026-02-30','/1900-01-01','/pending:2026-11-21','/2026-11-20/extra']) {
     expect((await read(path)).status).toBe(404)
@@ -179,23 +184,54 @@ it('reserves a paid attempt before POST, including overlapping ticks and a lost 
   expect(await kv.get('day:' + date, 'json')).toEqual(day)
 })
 
-it('reports missing configuration without sending a model request', async () => {
+it('缺配置、限流和服务暂时失效均不耗尽改稿次数，恢复后能正常发布', async () => {
   delete env.OPENAI_API_KEY
+  await kv.put('pending:2026-11-19', JSON.stringify({ id: 'old', failures: [], started: now - dayMs }))
   await tick()
+  expect(await kv.get('pending:2026-11-19')).toBeNull()
   expect(upstream).not.toHaveBeenCalled()
-  expect(await kv.get('pending:' + date, 'json')).toMatchObject({ failures: [{ problems: ['未配置 OPENAI_API_KEY'] }] })
+  expect(await kv.get('pending:' + date, 'json')).toMatchObject({ failures: [], pollError: '未配置 OPENAI_API_KEY' })
+  env.OPENAI_API_KEY = 'fixture'
+  for (const status of [429, 503, 401, 429, 503]) {
+    reply({}, status)
+    await tick()
+  }
+  expect(await kv.get('result:' + date)).toBeNull()
+  expect(await kv.get('pending:' + date, 'json')).toMatchObject({ failures: [] })
+  upstream.mockRejectedValueOnce(new Error('network interrupted'))
+  await tick()
+  await tick(now + 60_000)
+  expect(upstream).toHaveBeenCalledTimes(6)
+  await tick(now + 125_000)
+  expect(upstream).toHaveBeenCalledTimes(6)
+  reply(completed(day))
+  await tick(now + 180_000)
+  expect(await kv.get('day:' + date, 'json')).toEqual(day)
 })
 
+it('两天同时补稿，第一篇已发布后再核对第二篇的标题', async () => {
+  reply({ status: 'queued', id: 'response' })
+  await tick()
+  await store({ ...day, date: '2026-11-20' })
+  reply(completed(day))
+  await tick()
+  expect(await kv.get('day:' + date)).toBeNull()
+  const task = await kv.get('pending:' + date, 'json')
+  expect(task.failures[0].problems).toContain('标题与相邻日期的文章重复')
+})
+
+
+function matches(schema, value) {
+  if (schema.anyOf) return schema.anyOf.some((branch) => matches(branch, value))
+  if (schema.type === 'array') return Array.isArray(value) && value.every((item) => matches(schema.items, item))
+  if (schema.type !== 'object') return typeof value === schema.type && (!schema.enum || schema.enum.includes(value))
+  expect(schema.additionalProperties).toBe(false)
+  expect(schema.required).toEqual(Object.keys(schema.properties))
+  return value && typeof value === 'object' && Object.keys(value).length === schema.required.length &&
+    schema.required.every((k) => matches(schema.properties[k], value[k]))
+}
+
 it('uses the exact sample fields, including both shapes of optional notes and stars', () => {
-  function matches(schema, value) {
-    if (schema.anyOf) return schema.anyOf.some((branch) => matches(branch, value))
-    if (schema.type === 'array') return Array.isArray(value) && value.every((item) => matches(schema.items, item))
-    if (schema.type !== 'object') return typeof value === schema.type && (!schema.enum || schema.enum.includes(value))
-    expect(schema.additionalProperties).toBe(false)
-    expect(schema.required).toEqual(Object.keys(schema.properties))
-    return value && typeof value === 'object' && Object.keys(value).length === schema.required.length &&
-      schema.required.every((k) => matches(schema.properties[k], value[k]))
-  }
   for (const seed of lectureSamples) expect(matches(lectureFormat.schema, seed)).toBe(true)
   const extra = structuredClone(lectureSamples[0])
   extra.takeaways[0].extra = 'absent from template'

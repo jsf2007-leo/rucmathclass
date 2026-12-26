@@ -83,7 +83,11 @@ async function main() {
   const byDate = source && retainedParoles(original, calendar)
   const recent = recentHistory(values.start, values.previous || source)
   recent.titles.push(...original.map(day => day.theorem.title))
+  if (byDate) recent.retainedParoles = Object.fromEntries(byDate)
   const history = existsSync(historyPath) ? readJson(historyPath) : saveNew(historyPath, recent)
+  if (source && !history.retainedParoles) {
+    throw new Error('原批次没有保存引语核对依据。请另选输出目录，保留原稿。')
+  }
   if (source && recent.titles.some(t => !history.titles.includes(t))) throw new Error('已有排期的查重来源不同，请另选输出目录。')
   const ask = (file, schema, prompt, check, label) => modelFile(join(dir, file), values.model, schema, prompt, check, label)
   const plan = await ask('plan.json', planSchema,

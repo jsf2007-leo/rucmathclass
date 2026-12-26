@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useBeijingDate } from './useBeijingDate'
 import { lectureProblems } from '../lib/lectureContent'
 import { withRequestDeadline } from '../lib/requestDeadline'
 
 async function getJSON(path, signal) {
   return withRequestDeadline(async (bounded) => {
-    const response = await fetch(path, { signal: bounded })
+    const response = await fetch(path, { signal: bounded, cache: 'no-cache' })
     if (!response.ok) throw Object.assign(new Error('阅读请求失败'), { status: response.status })
     return response.json()
   }, { signal })
@@ -20,7 +21,9 @@ export function useLectureLibrary(date) {
   const [failed, setFailed] = useState({})
   const [attempt, retry] = useReducer((count) => count + 1, 0)
   const cache = useRef(new Map())
-  const inArchive = !date
+  const today = useBeijingDate()
+  // 跨过零点只更新目录，正在读的文章保持原位。
+  const archiveDay = date ? null : today
 
   // 同一篇只取一次。取到就放进 articles，点开时正文已在手里，不必等页面挂上后再取。
   const load = useCallback((key) => {
@@ -28,7 +31,7 @@ export function useLectureLibrary(date) {
     if (!work) {
       setFailed((prev) => prev[key] ? { ...prev, [key]: false } : prev)
       work = getJSON(`/api/lecture/${key}`).then((day) => {
-        if (day?.date !== key || lectureProblems(day).length) throw new Error('文章格式错误')
+        if (day?.date !== key || lectureProblems(day, { published: true }).length) throw new Error('文章格式错误')
         return day
       })
       cache.current.set(key, work)
@@ -65,12 +68,12 @@ export function useLectureLibrary(date) {
   }, [])
 
   useEffect(() => {
-    if (inArchive || !hasIndex.current) retryIndex()
+    if (archiveDay || !hasIndex.current) retryIndex()
     return () => {
       indexRequest.current?.abort()
       indexRequest.current = null
     }
-  }, [inArchive, retryIndex])
+  }, [archiveDay, retryIndex])
 
   useEffect(() => {
     if (!indexFailed) return

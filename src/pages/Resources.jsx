@@ -1,5 +1,5 @@
-import { useMemo, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useMemo, useCallback, useEffect } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import DailyMeditation from '../components/DailyMeditation'
 import PageNav from '../components/PageNav'
 import PageControls from '../components/PageControls'
@@ -20,14 +20,20 @@ export default function Resources() {
   })), [catalogItems])
   const pageCount = shelves.length
   const sides = useMemo(() => shelves.map((_, k) => (k === 0 ? 'none' : 'right')), [shelves])
-  const requestedShelf = Number(window.location.hash.match(/^#shelf-(\d+)$/)?.[1]) - 1
+  const { hash } = useLocation()
+  const requestedShelf = Number(hash.match(/^#shelf-(\d+)$/)?.[1]) - 1
   const initialPage = requestedShelf >= 0 && requestedShelf < pageCount ? requestedShelf : 0
-  const { page, next, prev, setPageEl } = usePageFlip({
+  const changeShelf = useCallback((index) => {
+    navigate({ hash: '#shelf-' + (index + 1) }, { replace: true, preventScrollReset: true })
+  }, [navigate])
+  const { page, next, prev, setPageEl, jumpTo } = usePageFlip({
     count: pageCount,
     initialPage,
     sides,
     durationMs: 500,
+    onPageChange: changeShelf,
   })
+  useEffect(() => jumpTo(initialPage), [initialPage, jumpTo])
 
   const goHome = useCallback(() => {
     flipNavigation.mark('/resources', '/')

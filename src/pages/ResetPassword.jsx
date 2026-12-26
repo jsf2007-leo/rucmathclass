@@ -5,13 +5,10 @@ import PageNav from '../components/PageNav'
 import AuthStatus from '../components/AuthStatus'
 import { usePasswordReset } from '../hooks/usePasswordReset'
 
-// 重设密码 ResetPassword — design contract: centered « Réinitialisation »
-// masthead + a narrow underline-input form, with success / invalid states.
-// The real Supabase recovery-session logic is preserved.
 function Masthead({ summary }) {
   return (
     <header className="lgn-masthead">
-      <h1 className="lgn-title" lang="fr">Réinitialisation</h1>
+      <h1 className="lgn-title lgn-reset-title" lang="fr">Réinitialisation</h1>
       {summary && <p className="lgn-summary">{summary}</p>}
     </header>
   )
@@ -24,7 +21,7 @@ export default function ResetPassword({ direct }) {
   const [entering, setEntering] = useState(() => direct && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const motion = entering ? ' page-arrive' : ''
   const summaries = {
-    invalid: '链接已失效或账号发生了变化。请回到登录页重新申请重置邮件。',
+    invalid: '链接已失效，或当前账号已更换。请重新申请重置邮件。',
     unavailable: '账号服务暂时不可用，请稍后再修改密码。',
     success: '密码已更新，当前账号仍保持登录。',
     form: `为当前账号 ${account?.email || ''} 设置新的登录密码。`,
@@ -34,7 +31,7 @@ export default function ResetPassword({ direct }) {
   if (pageState === 'loading') body = <AuthStatus />
   else if (pageState === 'invalid' || pageState === 'unavailable') {
     body = <div className={`reset-state${motion}`}>
-      <p><Link to="/login" className="text-action">重新申请 · 找回密码 →</Link></p>
+      <p><Link to="/login?mode=forgot" className="text-action">重新申请重置邮件 →</Link></p>
     </div>
   } else if (pageState === 'success') {
     body = <div className="reset-state">
